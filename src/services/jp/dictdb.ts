@@ -227,8 +227,6 @@ export function phaseOf(s: DictStatus): DictPhase {
       return 'missing'
   }
 }
-
-/** TODO(P4/P5): temporary aliases for DictionaryPopup/ShelfSettings until they use
- *  DictProgress and `downloadAndWarmDictionary`. `dictPhase` here is not reactive. */
+// TODO(P4/P5): temporary aliases (dictPhase not reactive); remove once consumers use DictProgress.
 export const downloadAndCacheDictionary = (lang = 'en'): Promise<unknown> => downloadDictionary(lang).then(cacheIpadic)
 export const dictPhase = (): DictPhase => phaseOf(getDictStatus())
