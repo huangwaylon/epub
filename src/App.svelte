@@ -4,6 +4,7 @@
   import Shelf from './lib/library/Shelf.svelte'
   import ToastHost from './lib/components/ToastHost.svelte'
   import LoadingScreen from './lib/components/LoadingScreen.svelte'
+  import StateMessage from './lib/components/StateMessage.svelte'
   import { library } from './stores/library.svelte'
 
   // Lazy chunk so the Shelf cold-starts without foliate; warmed after mount and on cover press.
@@ -12,6 +13,26 @@
   const pendingTitle = $derived(
     nav.route.name === 'reader' ? library.books.find((b) => b.id === (nav.route as { bookId: string }).bookId)?.title : undefined,
   )
+
+  // A chunk fetch that hangs (captive portal, flaky network) gets the same way out as one
+  // that fails.
+  let slow = $state(false)
+  $effect(() => {
+    slow = false
+    const p = readerPromise
+    if (!p) return
+    const t = setTimeout(() => (slow = true), 10_000)
+    const done = () => clearTimeout(t)
+    p.then(done, done)
+    return () => clearTimeout(t)
+  })
+
+  /** Full reload: WebKit can replay a failed module fetch, and a stale post-deploy chunk
+   *  name only resolves with fresh HTML. */
+  function retryReader() {
+    rememberRouteForReload()
+    location.reload()
+  }
 
   onMount(() => {
     const warm = () =>
@@ -24,25 +45,15 @@
 {#if nav.route.name === 'reader'}
   {#key nav.route.bookId}
     {#await readerPromise}
-      <LoadingScreen title={pendingTitle} />
+      {#if slow}
+        {@render chunkFailed()}
+      {:else}
+        <LoadingScreen title={pendingTitle} onback={openShelf} />
+      {/if}
     {:then Reader}
       {#if Reader}<Reader bookId={nav.route.bookId} />{/if}
     {:catch}
-      <div class="chunk-state" role="alert">
-        <p>Couldn’t load the reader. Check your connection and try again.</p>
-        <div class="actions">
-          <!-- Full reload: WebKit can replay a failed module fetch, and a stale post-deploy
-               chunk name only resolves with fresh HTML. -->
-          <button
-            class="btn btn-primary"
-            onclick={() => {
-              rememberRouteForReload()
-              location.reload()
-            }}>Try again</button
-          >
-          <button class="btn" onclick={openShelf}>Back to library</button>
-        </div>
-      </div>
+      {@render chunkFailed()}
     {/await}
   {/key}
 {:else}
@@ -51,26 +62,26 @@
 
 <ToastHost />
 
+{#snippet chunkFailed()}
+  <div class="chunk-state">
+    <StateMessage
+      icon="book"
+      title="Couldn’t load the reader"
+      body="Check your connection and try again."
+      primary={{ label: 'Try again', run: retryReader }}
+      secondary={{ label: 'Back to library', run: openShelf }}
+    />
+  </div>
+{/snippet}
+
 <style>
   .chunk-state {
     position: fixed;
     inset: 0;
     height: var(--app-height, 100dvh);
+    z-index: var(--z-overlay);
     display: grid;
     place-content: center;
-    justify-items: center;
-    gap: var(--sp-4);
-    padding: var(--sp-6);
-    text-align: center;
     background: var(--paper);
-    color: var(--ink-soft);
-  }
-  .chunk-state p {
-    margin: 0;
-    max-width: 30ch;
-  }
-  .actions {
-    display: flex;
-    gap: var(--sp-3);
   }
 </style>

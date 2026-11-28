@@ -27,6 +27,7 @@ export default defineConfig(({ command, isPreview }) => {
     base,
     define: {
       __APP_VERSION__: JSON.stringify(appVersion()),
+      __PWA_DEV__: JSON.stringify(process.env.PWA_DEV === '1'),
     },
     resolve: {
       alias: [
@@ -110,8 +111,8 @@ export default defineConfig(({ command, isPreview }) => {
           ],
         },
         devOptions: {
-          // SW in `vite dev`, for on-device install/offline testing.
-          enabled: true,
+          // SW in `vite dev` only with PWA_DEV=1 (on-device install/offline testing).
+          enabled: process.env.PWA_DEV === '1',
           type: 'module',
         },
       }),
