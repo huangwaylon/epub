@@ -55,7 +55,7 @@
     if (e.key !== 'Tab' || !sheetEl) return
     const items = [
       ...sheetEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, textarea, summary, [tabindex="0"]'),
-    ].filter((el) => el.getClientRects().length > 0)
+    ].filter((el) => el.checkVisibility())
     if (!items.length) return
     const first = items[0]
     const last = items[items.length - 1]

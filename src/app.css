@@ -262,7 +262,7 @@ textarea {
   background: var(--accent);
 }
 
-/* Every :hover lives here: on iOS a :hover sticks after a tap. */
+/* Shared :hover rules, gated to fine pointers: on iOS a :hover sticks after a tap. */
 @media (hover: hover) and (pointer: fine) {
   button {
     cursor: pointer;
