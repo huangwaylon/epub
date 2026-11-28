@@ -233,7 +233,7 @@
       <button class="row" onclick={() => open(b)}>
         <Icon name="book" /> <span>Read</span>
       </button>
-      <button class="row danger" onclick={() => ((menuFor = null), trashBook(b.id))}>
+      <button class="row danger" onclick={() => (trashBook(b.id), (menuFor = null))}>
         <Icon name="trash" /> <span>Remove from library</span>
       </button>
     </div>
