@@ -1,15 +1,14 @@
-// Pure EPUB-CFI helpers over foliate's parser (no DOM), unit-tested in Node.
 // @ts-ignore — vendored JS module, no type declarations
 import { parse, collapse, compare } from '../vendor/foliate-js/epubcfi.js'
 
-/** A CFI parsed once and collapsed to its start (`compare` re-parses strings per call). */
 type Point = unknown
 
 function startPoint(cfi: string): Point | null {
   if (!cfi) return null
   try {
     const p = collapse(parse(cfi))
-    return Array.isArray(p) && p.length ? p : null
+    // The parser is lenient: junk parses to `[[]]` (no steps).
+    return Array.isArray(p) && p[0]?.length ? p : null
   } catch {
     return null
   }
@@ -23,11 +22,7 @@ function cmp(a: Point, b: Point): number {
   }
 }
 
-/**
- * Order `cfis` nearest-first around `here`: sort in document order, binary-search `here`,
- * then alternate outward (at/after, before). Unparseable CFIs go last, in input order.
- * (`compare` returns only -1/0/1, so it can't serve as a distance.)
- */
+/** `cfis` nearest-first around `here` (document order, alternating outward); bad CFIs last. */
 export function nearestFirst(cfis: readonly string[], here: string): string[] {
   const h = startPoint(here)
   if (!h) return [...cfis]
@@ -39,17 +34,10 @@ export function nearestFirst(cfis: readonly string[], here: string): string[] {
     else bad.push(cfi)
   }
   ok.sort((a, b) => cmp(a.p, b.p))
-  // First index whose point is at/after `here`.
-  let lo = 0
-  let hi = ok.length
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (cmp(ok[mid].p, h) < 0) lo = mid + 1
-    else hi = mid
-  }
+  const at = ok.findIndex((o) => cmp(o.p, h) >= 0)
   const out: string[] = []
-  let after = lo
-  let before = lo - 1
+  let after = at < 0 ? ok.length : at
+  let before = after - 1
   while (after < ok.length || before >= 0) {
     if (after < ok.length) out.push(ok[after++].cfi)
     if (before >= 0) out.push(ok[before--].cfi)
@@ -57,10 +45,7 @@ export function nearestFirst(cfis: readonly string[], here: string): string[] {
   return out.concat(bad)
 }
 
-/**
- * Whether `cfi`'s start lies in the page range `pageCfi` (relocate's CFI): start inclusive,
- * end exclusive; a non-range `pageCfi` means equality. Survives reflow, unlike `===`.
- */
+/** Whether `cfi`'s start lies in the page range `pageCfi` (end exclusive); survives reflow. */
 export function cfiWithinPage(cfi: string, pageCfi: string): boolean {
   if (!cfi || !pageCfi) return false
   if (cfi === pageCfi) return true
@@ -73,4 +58,21 @@ export function cfiWithinPage(cfi: string, pageCfi: string): boolean {
   } catch {
     return false
   }
+}
+
+/** A copy of `items` in reading order by `cfi`, each parsed once; bad CFIs last. */
+export function byReadingOrder<T extends { cfi: string }>(items: readonly T[]): T[] {
+  const pts = new Map(items.map((a) => [a.cfi, startPoint(a.cfi)]))
+  return [...items].sort((x, y) => {
+    const a = pts.get(x.cfi)
+    const b = pts.get(y.cfi)
+    return !a || !b ? (a ? -1 : b ? 1 : 0) : cmp(a, b)
+  })
+}
+
+/** Spine index from a CFI's `/6/N[id]!` step. */
+export function spineIndexOf(cfi: string): number | undefined {
+  const m = /^epubcfi\(\/6\/(\d+)(?:\[[^\]]*\])?!/.exec(cfi)
+  const n = m ? Number(m[1]) : NaN
+  return n >= 2 && n % 2 === 0 ? n / 2 - 1 : undefined
 }

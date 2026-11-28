@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { nearestFirst, cfiWithinPage } from './cfi'
+import { nearestFirst, cfiWithinPage, byReadingOrder, spineIndexOf } from './cfi'
 
 // Spine item /6/4 (section 1), text node /4/2/N — offsets within paragraph N.
 const at = (para: number, off: number) => `epubcfi(/6/4!/4/${para * 2}/1:${off})`
@@ -50,5 +50,34 @@ describe('cfiWithinPage', () => {
     expect(cfiWithinPage(p, p)).toBe(true)
     expect(cfiWithinPage('', p)).toBe(false)
     expect(cfiWithinPage(at(2, 0), '')).toBe(false)
+  })
+})
+
+// Highlight CFIs as foliate writes them for test-books/tsuki-to-neko.epub (spine ch1..ch3).
+const ch1a = 'epubcfi(/6/2[ch1]!/4/2,/1:0,/1:2)'
+const ch1b = 'epubcfi(/6/2[ch1]!/4/6,/1:3,/1:7)'
+const ch2a = 'epubcfi(/6/4[ch2]!/4/4,/1:1,/1:4)'
+const ch2b = 'epubcfi(/6/4[ch2]!/4/4,/1:9,/1:12)'
+const ch3a = 'epubcfi(/6/6[ch3]!/4/2/1:5)'
+
+describe('byReadingOrder', () => {
+  it('returns a new array in reading order, bad CFIs last in input order', () => {
+    const items = [ch3a, 'bad', ch2b, ch1b, '', ch2a, ch1a].map((cfi, i) => ({ cfi, i }))
+    const out = byReadingOrder(items)
+    expect(out.map((x) => x.cfi)).toEqual([ch1a, ch1b, ch2a, ch2b, ch3a, 'bad', ''])
+    expect(out).not.toBe(items)
+    expect(items[0].cfi).toBe(ch3a)
+  })
+})
+
+describe('spineIndexOf', () => {
+  it('reads the spine step, with or without an id assertion', () => {
+    expect(spineIndexOf('epubcfi(/6/4!/4/2/1:0)')).toBe(1)
+    expect(spineIndexOf('epubcfi(/6/14[chap07]!/4/2,/1:0,/1:3)')).toBe(6)
+    expect(spineIndexOf(ch1a)).toBe(0)
+  })
+  it('is undefined for anything else', () => {
+    for (const bad of ['', 'garbage', 'epubcfi(/6/4)', 'epubcfi(/6/3!/4)', 'epubcfi(/4/4!/2)', 'epubcfi(/6/0!/2)', 'epubcfi(/6/x!/2)'])
+      expect(spineIndexOf(bad)).toBeUndefined()
   })
 })

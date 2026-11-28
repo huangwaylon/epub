@@ -1,21 +1,12 @@
 import { viewportSize } from '../../services/viewport'
 
-// Floating-layer placement (top-window coords) for the dictionary popup and selection
-// toolbar, clamped inside the safe area.
-
 /** Cached `--safe-*` insets: reading them forces a style flush on the tap path. */
 let insetCache: { top: number; bottom: number; left: number; right: number } | null = null
 function readInsets() {
   const cs = getComputedStyle(document.documentElement)
   const inset = (name: string) => parseFloat(cs.getPropertyValue(name)) || 0
-  return {
-    top: inset('--safe-top'),
-    bottom: inset('--safe-bottom'),
-    left: inset('--safe-left'),
-    right: inset('--safe-right'),
-  }
+  return { top: inset('--safe-top'), bottom: inset('--safe-bottom'), left: inset('--safe-left'), right: inset('--safe-right') }
 }
-// Registered once for the app lifetime.
 const invalidateInsets = () => (insetCache = null)
 window.addEventListener('resize', invalidateInsets)
 window.addEventListener('orientationchange', invalidateInsets)
@@ -52,6 +43,7 @@ export function placeAnchored(
 
   let left = centerX - w / 2
   left = Math.max(mLeft, Math.min(vw - w - mRight, left))
+  if (vw - w < 2 * base + 80) left = (vw - w) / 2 // a near-full-width card: equal gutters
 
   const fitsAbove = anchorTop - mTop - gap >= h
   const fitsBelow = vh - mBottom - anchorBottom - gap >= h
@@ -70,11 +62,17 @@ export interface AnchorRect {
   bottom: number
 }
 
-/**
- * Place a card next to the tapped word, never over it: above/below the word in horizontal
- * text; beside the column in 縦書き (left, else right, else above/below), since
- * above/below would cover the column being read.
- */
+/** The word's box in the tapped glyph's line (縦書き: column): a word broken across lines
+ *  must not have its card placed over the tapped half. */
+export function wordAnchor(parts: AnchorRect[], g: AnchorRect | null, vertical: boolean): AnchorRect | null {
+  if (g) parts = parts.filter((r) => (vertical ? r.left < g.right && r.right > g.left : r.top < g.bottom && r.bottom > g.top))
+  if (!parts.length) return g
+  const m = (k: keyof AnchorRect, f: (...n: number[]) => number) => f(...parts.map((r) => r[k]))
+  return { left: m('left', Math.min), top: m('top', Math.min), right: m('right', Math.max), bottom: m('bottom', Math.max) }
+}
+
+/** Place a card next to the tapped word, never over it: above/below the word in horizontal
+ *  text; beside the column in 縦書き (left, else right, else above/below). */
 export function placeNearWord(
   rect: AnchorRect,
   w: number,
@@ -106,11 +104,8 @@ export function placeNearWord(
   return { left, top }
 }
 
-/**
- * The tallest card `placeNearWord` can place without covering the word: beside a 縦書き
- * column that fits, the full height; else the room above (`'before'`), below (`'after'`),
- * or the larger of the two.
- */
+/** The tallest card `placeNearWord` can place without covering the word: beside a 縦書き
+ *  column that fits, the full height; else the room above / below (`prefer`) or the larger. */
 export function roomNearWord(rect: AnchorRect, w: number, vertical: boolean, opts: PlaceOpts = {}): number {
   const gap = opts.gap ?? 12
   const base = opts.margin ?? 10
