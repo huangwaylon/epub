@@ -4,51 +4,35 @@
   import { cubicOut } from 'svelte/easing'
   import { openShelf } from '../../stores/nav.svelte'
   import { settings, appearance, updateSettings } from '../../stores/settings.svelte'
-  import { library } from '../../stores/library.svelte'
-  import { showToast } from '../../stores/toast.svelte'
-  import { DUR, dur } from '../util/motion.svelte'
-  import { getBookFile } from '../../services/library'
-  import { getBookMeta, getProgress, putProgress } from '../../services/storage/db'
-  import {
-    ReaderController,
-    prefetchEngine,
-    type RelocateDetail,
-    type TapInfo,
-    type SelectionInfo,
-    type TocItem,
-  } from '../../services/reader'
-  import { cfiWithinPage } from '../../services/cfi'
-  import { buildChapterIndex, chapterAt, chapterOrder, type ChapterStart } from '../../services/chapters'
-  import { extractTextAt } from '../../services/jp/extract'
-  import { selectionIsEnglish, selectionText, unitEnglish } from '../../services/translation'
-  import { lookupAt, warmupLookup, disposeLookup, pingLookup } from '../../services/jp/lookupClient'
-  import { isDictReady } from '../../services/jp/dictdb'
   import { dict } from '../../stores/dict.svelte'
-  import { createDefineCard } from './defineCard.svelte'
-  import {
-    annotations,
-    loadAnnotations,
-    clearAnnotations,
-    saveAnnotation,
-    removeAnnotation,
-    isHighlighted,
-    addHighlightRecord,
-    removeHighlightRecord,
-    newId,
-  } from '../../stores/annotations.svelte'
-  import { debounce } from '../util/debounce'
-  import { inChromeToggleBand } from '../util/chromeBand'
+  import { library, saveProgress, loadProgress, trashBook } from '../../stores/library.svelte'
+  import { toast, showToast, showUndo, undoFromKeyboard, dismissToast } from '../../stores/toast.svelte'
+  import { DUR, dur } from '../util/motion.svelte'
+  import { tapVerb } from '../util/tapVerb'
+  import { getBookFile, friendlyOpenError } from '../../services/library'
+  import { getBookMeta } from '../../services/storage/db'
+  import { ReaderController, prefetchEngine } from '../../services/reader'
+  import type { RelocateDetail, TapInfo, SelectionInfo, TocItem } from '../../services/reader'
+  import { cfiWithinPage } from '../../services/cfi'
+  import { chapterStarts, chapterAt, type ChapterStart } from '../../services/chapters'
+  import { selectionIsEnglish } from '../../services/translation'
+  import { extractTextAt } from '../../services/jp/extract'
+  import { lookupOutcome, warmupLookup, disposeLookup, pingLookup } from '../../services/jp/lookupClient'
+  import { getDb, downloadAndWarmDictionary } from '../../services/jp/dictdb'
+  import { annotations, loadAnnotations, clearAnnotations, saveAnnotation, removeAnnotation } from '../../stores/annotations.svelte'
+  import { restoreAnnotations, setHighlightPainter, highlightAt, newId } from '../../stores/annotations.svelte'
+  import { addHighlightRecord, removeHighlightRecord } from '../../stores/annotations.svelte'
+  import { DefineSession } from './defineCard.svelte'
+  import { inChromeToggleBand, isGhostClick } from '../util/chromeBand'
   import { viewportSize } from '../../services/viewport'
-  import type { BookMeta, Annotation, ResolvedTheme } from '../../services/types'
+  import type { BookMeta, Annotation, ReadingProgress } from '../../services/types'
   import Icon from '../components/Icon.svelte'
   import Sheet from '../components/Sheet.svelte'
   import LoadingScreen from '../components/LoadingScreen.svelte'
-  import ReaderSettings from './ReaderSettings.svelte'
-  import TocSheet from './TocSheet.svelte'
+  import StateMessage from '../components/StateMessage.svelte'
   import DictionaryPopup from './DictionaryPopup.svelte'
   import SelectionToolbar from './SelectionToolbar.svelte'
   import ProgressScrubber from './ProgressScrubber.svelte'
-  import AnnotationsPanel from './AnnotationsPanel.svelte'
 
   let { bookId }: { bookId: string } = $props()
 
@@ -56,492 +40,450 @@
   let controller: ReaderController | null = null
   let bookFile: File | null = null
   let meta = $state<BookMeta | null>(null)
-  /** Set on unmount; onMount's async body re-checks it after every await. */
   let destroyed = false
 
   let status = $state<'loading' | 'ready' | 'error'>('loading')
-  let errorMsg = $state('')
+  let openError = $state({ title: '', body: '' })
 
   let chromeVisible = $state(true)
   let fraction = $state(0)
   let sectionLabel = $state('')
   let currentTocId = $state<number | undefined>(undefined)
   let toc = $state<TocItem[]>([])
-  /** The open book carries English (`ReaderController.hasEnglish`, reported once). */
+  let chapters: ChapterStart[] = []
+  let vertical = $state(false)
+  let rtlBook = $state(false)
+  /** The open book carries English (reported once per open). */
   let hasEnglish = $state(false)
 
   let tocOpen = $state(false)
   let settingsOpen = $state(false)
   let annotationsOpen = $state(false)
-  /** The Aa button — the Display popover hangs from it on iPad. */
+  const anySheetOpen = $derived(tocOpen || settingsOpen || annotationsOpen)
   let displayBtn = $state<HTMLButtonElement>()
-
-  /** The shelf knows the title before the meta read lands. */
   const loadingTitle = $derived(meta?.title ?? library.books.find((b) => b.id === bookId)?.title)
-  /** The bookmark ribbon sits on the fore-edge corner. */
-  let rtlBook = $state(false)
 
-  // Selection toolbar state; `doc`/`range` are live DOM refs, released by clearSel.
-  // `text` excludes English; an English-only selection can be copied but not highlighted.
-  let sel = $state<{
-    open: boolean
-    rect: SelectionInfo['rect']
-    text: string
-    english: boolean
-    doc: Document | null
-    range: Range | null
-  }>({ open: false, rect: { left: 0, top: 0, width: 0, height: 0 }, text: '', english: false, doc: null, range: null })
-  function clearSel() {
-    sel.open = false
-    sel.english = false
-    sel.text = ''
-    sel.doc = null
-    sel.range = null
-  }
+  /** The selection toolbar's selection (live DOM refs, released on close). */
+  let sel = $state.raw<SelectionInfo | null>(null)
 
   let currentCFI = $state('')
   // Within the page's range, not an exact CFI match, so it survives a reflow.
-  const isBookmarked = $derived(
-    !!currentCFI && annotations.items.some((a) => a.kind === 'bookmark' && cfiWithinPage(a.cfi, currentCFI)),
-  )
+  const isBookmarked = $derived(!!currentCFI && annotations.bookmarks.some((a) => cfiWithinPage(a.cfi, currentCFI)))
 
-  /** The dictionary card (state machine in defineCard.svelte.ts). */
-  const card = createDefineCard({ controller: () => controller, addHighlight, removeHighlight, englishFor })
+  const session = new DefineSession({
+    controller: () => controller,
+    englishFor: (node) => controller?.englishFor(node) ?? null,
+    addHighlight,
+  })
+  /** When the last define opened: a mouse double-click's second press must not dismiss it. */
+  let definedAt = 0
 
   // Persist progress only after the user moved: startup relocations can report a bogus
-  // fraction, and `relocate` carries no reason to tell them apart.
+  // fraction, and `relocate` carries no reason to tell them apart. Written per relocate (one
+  // small put): a debounced write is lost to a reload, whose pagehide can't commit IDB.
   let userInteracted = false
-
-  // Flushed on close/background: iOS may kill a hidden PWA before the timer fires.
-  const saveProgress = debounce((d: RelocateDetail) => {
-    void putProgress({
-      bookId,
-      cfi: d.cfi,
-      fraction: d.fraction,
-      label: d.tocItem?.label,
-      updatedAt: Date.now(),
-    }).catch((err) => console.warn('Could not save reading position', err))
-  }, 600)
+  const persistProgress = (p: ReadingProgress) =>
+    void saveProgress(p).catch((err) => console.warn('Could not save reading position', err))
 
   function onRelocate(d: RelocateDetail) {
-    fraction = d.fraction
     currentCFI = d.cfi
     currentTocId = d.tocItem?.id
-    if (d.tocItem?.label) sectionLabel = d.tocItem.label
-    if (userInteracted) saveProgress(d)
+    sectionLabel = d.tocItem?.label ?? ''
+    vertical = controller?.vertical ?? false
+    maybeHintSideways() // the opening page may be a horizontal cover
+    if (!Number.isFinite(d.fraction)) return
+    fraction = d.fraction
+    if (userInteracted) persistProgress({ bookId, cfi: d.cfi, fraction: d.fraction, label: d.tocItem?.label, updatedAt: Date.now() })
   }
 
   function onTurn() {
     userInteracted = true
     chromeVisible = false
-    closeOverlays()
-    maybeHintSideways() // the opening page may be a horizontal cover
+    dismissOverlay()
   }
 
-  /** The single close path for the card and the selection toolbar. Also releases the
-   *  define DOM refs so a navigated-away section can be collected. */
-  function closeOverlays() {
-    card.close()
-    clearSel()
+  /** The single close path for the card and the selection toolbar. While either is open,
+   *  the first tap, key or wheel stroke only dismisses it (returns true). */
+  function dismissOverlay(): boolean {
+    const open = session.open || !!sel
+    if (sel) controller?.clearSelection()
+    session.close()
+    sel = null
+    return open
   }
 
-  // ── English ───────────────────────────────────────────────────────────────
-  /** Show-all / hide-all (top-bar button, `e`, the Display switch). */
-  function toggleEnglish() {
-    updateSettings({ showEnglish: !settings.showEnglish })
-    onSettingChange('english')
-  }
-  /** The unit's English for the card's Translation — only while show-all is off (with it
-   *  on, the English is already on the page). */
-  function englishFor(node: Node | null | undefined): Element | null {
-    return hasEnglish && !settings.showEnglish ? unitEnglish(node) : null
-  }
+  // ── English ──
+  /** Show-all / hide-all (top-bar button, `e`, the Display switch): the effect below applies it. */
+  const toggleEnglish = () => updateSettings({ showEnglish: !settings.showEnglish })
   /** Once per install: show-all English in 縦書き runs sideways — offer 横書き. */
   function maybeHintSideways() {
     if (!hasEnglish || !settings.showEnglish || settings.sidewaysHintShown) return
     if (settings.writingMode !== 'auto' || !controller?.vertical) return
     updateSettings({ sidewaysHintShown: true })
-    showToast({
-      message: 'English runs sideways in vertical text.',
-      action: {
-        label: 'Use horizontal',
-        run: () => {
-          updateSettings({ writingMode: 'horizontal' })
-          onSettingChange('writingmode')
-        },
-      },
-    })
+    const run = () => updateSettings({ writingMode: 'horizontal' }) // the writing-mode effect rebuilds
+    showToast({ message: 'English runs sideways in vertical text.', action: { label: 'Use horizontal', run } })
   }
 
-  // ── Highlights: the one create/remove pair ────────────────────────────────
-  /** Paint `cfi` and record it (deduped on CFI); the record persists in the background. */
-  function addHighlight(cfi: string, text: string) {
+  // ── Highlights: the one create/remove pair ──
+  function addHighlight(cfi: string, text: string, headword?: string) {
     if (!controller) return
-    if (!isHighlighted(cfi)) void controller.addHighlight(cfi).catch(() => {})
-    addHighlightRecord({ bookId, cfi, text, sectionLabel })
+    if (!highlightAt(cfi)) void controller.addHighlight(cfi).catch(() => {})
+    addHighlightRecord({ bookId, cfi, text, sectionLabel, headword })
   }
-  /** Unpaint `cfi` and drop every highlight record at it. */
   function removeHighlight(cfi: string) {
     removeHighlightRecord(cfi)
     void controller?.removeHighlight(cfi).catch(() => {})
   }
 
-  /** Panel delete: unpaint once no other record shares the CFI. Undo restores the record. */
+  /** Every user removal: remove now, one coalescing Undo toast. */
   function onRemoveAnnotation(a: Annotation) {
-    const done = removeAnnotation(a.id) // in-memory list updates synchronously
-    if (a.kind === 'highlight' && !isHighlighted(a.cfi)) {
-      void controller?.removeHighlight(a.cfi).catch(() => {})
-      card.highlightChanged(a.cfi, false)
-    }
-    done.catch((err) => console.warn('Could not delete annotation', err))
-    showToast({
-      message: a.kind === 'highlight' ? 'Highlight deleted' : 'Bookmark deleted',
-      action: { label: 'Undo', run: () => restoreAnnotation(a) },
-    })
-  }
-  function restoreAnnotation(a: Annotation) {
-    if (destroyed) return
-    const repaint = a.kind === 'highlight' && !isHighlighted(a.cfi)
-    saveAnnotation(a).catch((err) => console.warn('Could not restore annotation', err))
-    if (repaint) void controller?.addHighlight(a.cfi).catch(() => {})
-    if (a.kind === 'highlight') card.highlightChanged(a.cfi, true)
+    if (a.kind === 'highlight') removeHighlight(a.cfi)
+    else removeAnnotation(a.id).catch((err) => console.warn('Could not delete bookmark', err))
+    showUndo({ noun: a.kind, restore: () => restoreAnnotations([a]) })
   }
 
-  // ── Selection → highlight / copy ──────────────────────────────────────────
   function onSelection(info: SelectionInfo) {
-    const text = selectionText(info.range)
-    sel = { open: true, rect: info.rect, text, english: selectionIsEnglish(info.range), doc: info.doc, range: info.range }
+    sel = info
+    chromeVisible = false
   }
   /** The CFI clamps ends inside English (cfiForSelection), so it never spans into one. */
   function createHighlight() {
-    if (!controller || !sel.doc || !sel.range || sel.english) return
-    const cfi = controller.cfiForSelection(sel.doc, sel.range)
-    if (cfi) addHighlight(cfi, sel.text)
-    controller.clearSelection()
-    clearSel()
+    const cfi = sel && !selectionIsEnglish(sel.range) && controller?.cfiForSelection(sel.doc, sel.range)
+    if (cfi) addHighlight(cfi, sel!.text)
+    dismissOverlay()
+  }
+  function copySelection() {
+    const text = sel?.text ?? ''
+    dismissOverlay()
+    const say = (message: string) => () => showToast({ message })
+    navigator.clipboard.writeText(text).then(say('Copied'), say('Couldn’t copy'))
   }
 
-  async function copySelection() {
-    const text = sel.text
-    controller?.clearSelection()
-    clearSel()
-    if (text) {
-      try {
-        await navigator.clipboard.writeText(text)
-        showToast({ message: 'Copied' })
-      } catch {
-        showToast({ message: 'Couldn’t copy' })
-      }
-    }
+  function saveWord() {
+    if (session.cfi) addHighlight(session.cfi, session.word, session.headword || undefined)
+    session.justSaved = true
+  }
+  function unsaveWord() {
+    const rec = session.record
+    if (!rec) return
+    // Undoing this card's own save is silent (Save word is its undo); any other removal
+    // closes the card so its Undo toast is never hidden under it.
+    if (session.justSaved && rec.cfi === session.cfi) removeHighlight(rec.cfi)
+    else onRemoveAnnotation(rec), dismissOverlay()
+    session.justSaved = false
   }
 
-  // ── Tapping an existing highlight → reopen its definition (with a remove option) ──
-  function onShowAnnotation(value: string, range: Range) {
-    if (card.showAnnotation(value, range)) clearSel()
+  // jpdict-idb reports the words series ready early in the download (~17%): a card still
+  // empty once the download and warm finish looks again.
+  function downloadDict() {
+    downloadAndWarmDictionary().then(() => session.open && !session.result?.entries.length && session.runLookup(), () => {})
   }
 
-  // ── Bookmarks ─────────────────────────────────────────────────────────────
   function toggleBookmark() {
-    if (!controller) return
-    const cfi = currentCFI || controller.lastCFI
-    if (!cfi) return
-    const here = annotations.items.filter((a) => a.kind === 'bookmark' && cfiWithinPage(a.cfi, cfi))
-    const warn = (err: unknown) => console.warn('Could not update bookmark', err)
-    if (here.length) {
-      for (const b of here) removeAnnotation(b.id).catch(warn)
-      return
-    }
-    saveAnnotation({
-      id: newId(),
-      bookId,
-      kind: 'bookmark',
-      cfi,
-      text: `${Math.round(fraction * 100)}%${sectionLabel ? ' · ' + sectionLabel : ''}`,
-      sectionLabel,
-      createdAt: Date.now(),
-    }).catch(warn)
+    const cfi = currentCFI || controller?.lastCFI
+    if (!controller || !cfi) return
+    const here = annotations.bookmarks.filter((a) => cfiWithinPage(a.cfi, cfi))
+    if (here.length) return here.forEach(onRemoveAnnotation)
+    const text = `${Math.round(fraction * 100)}%${sectionLabel ? ' · ' + sectionLabel : ''}`
+    saveAnnotation({ id: newId(), bookId, kind: 'bookmark', cfi, text, sectionLabel, createdAt: Date.now() }).catch((err) =>
+      console.warn('Could not save bookmark', err),
+    )
   }
 
-  /** A non-turn jump (TOC, a note). */
-  function jumpTo(target: string) {
+  /** A non-turn jump (TOC, highlight, internal link): lands with the bars out of the way. */
+  function jumpTo(target?: string) {
     userInteracted = true
-    closeOverlays()
-    controller?.goTo(target).catch((err) => console.warn('Could not navigate', err))
+    tocOpen = annotationsOpen = false
+    dismissOverlay()
+    chromeVisible = false
+    if (target) controller?.goTo(target).catch((err) => console.warn('Could not navigate', err))
+  }
+  function onExternalLink(href: string) {
+    const where = (URL.canParse(href) && new URL(href).host) || href
+    showToast({ message: `Link to ${where}`, action: { label: 'Open', run: () => window.open(href, '_blank', 'noopener') } })
   }
 
-  function navAnnotation(cfi: string) {
-    annotationsOpen = false
-    jumpTo(cfi)
+  // Ghost-click guard: the browser's click for a routed tap, or a click on a bar a band tap
+  // just revealed, never reaches a button (isGhostClick).
+  let tapAt = 0
+  let tapX = 0
+  let tapY = 0
+  let chromeShownAt = 0
+  function guardGhostClick(e: MouseEvent) {
+    if (e.detail === 0) return // keyboard activation
+    const inBar = !!(e.target as Element | null)?.closest?.('.bar')
+    if (!isGhostClick({ now: Date.now(), chromeShownAt, tapAt, tapX, tapY, x: e.clientX, y: e.clientY, inBar })) return
+    e.preventDefault()
+    e.stopPropagation()
+    // The press still focused it; Space must not then activate it.
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
   }
 
-  function navigate(href: string) {
-    tocOpen = false
-    jumpTo(href)
-  }
-
-  /** Tap routing: open card → dismiss; glyph → define (even in the edge band, which
-   *  overlaps each column's end glyphs); blank edge band (English counts as blank) →
-   *  toggle chrome; else hide it. */
+  /** Tap routing: an open overlay → dismiss; a glyph → define (also in the edge band, which
+   *  overlaps each column's end glyphs); a highlight → its card; a blank edge band (English
+   *  is blank) → toggle the bars; else hide them; a mouse click in the margin turns toward its half. */
   function onTap(info: TapInfo) {
-    if (card.state.open) {
-      card.noteDismissTap()
-      closeOverlays()
-      return
-    }
-    if (card.tryDefine(info)) {
-      chromeVisible = false
-      return
-    }
-    if (inChromeToggleBand(info.py, viewportSize().h)) {
+    const now = Date.now()
+    if (session.open && info.pointerType === 'mouse' && now - definedAt < 500) return
+    tapAt = now
+    tapX = info.px
+    tapY = info.py
+    if (dismissOverlay()) return
+    const { doc, px, py } = info
+    const hit = doc ? controller?.highlightAt(doc, info.ix, info.iy) : null
+    if (session.define(info, hit?.cfi)) definedAt = now
+    else if (hit) session.showHighlight(hit)
+    else if (inChromeToggleBand(py, viewportSize().h)) {
       chromeVisible = !chromeVisible
+      if (chromeVisible) chromeShownAt = now
       return
-    }
-    if (chromeVisible) chromeVisible = false
-  }
-
-  /** ←/→ turn that way, Space/Shift-Space go forward/back in reading order, `e` shows /
-   *  hides all English, `t` the open card's Translation, Escape closes the card, else the
-   *  chrome. Also receives keys forwarded from content documents. */
-  function onKey(e: KeyboardEvent) {
-    if (status !== 'ready' || !controller || e.defaultPrevented) return
-    if (e.metaKey || e.ctrlKey || e.altKey) return
-    // A modal sheet owns the keyboard (and handles its own Escape).
-    if (tocOpen || settingsOpen || annotationsOpen) return // the sheet owns the keyboard
-    const t = e.target as Element | null
-    if (t?.closest?.('input, textarea, select, [contenteditable], [role="slider"]')) return
-    switch (e.key) {
-      case 'ArrowLeft':
-        e.preventDefault()
-        void controller.goLeft()
-        break
-      case 'ArrowRight':
-        e.preventDefault()
-        void controller.goRight()
-        break
-      case ' ':
-        if (t?.closest?.('button')) return // Space activates a focused button
-        e.preventDefault()
-        void (e.shiftKey ? controller.goBackward() : controller.goForward())
-        break
-      case 'e':
-      case 'E':
-        if (!hasEnglish) return
-        e.preventDefault()
-        toggleEnglish()
-        break
-      case 't':
-      case 'T':
-        if (!card.state.open || !card.state.translation) return
-        e.preventDefault()
-        card.toggleTranslation()
-        break
-      case 'Escape':
-        if (card.state.open || sel.open) {
-          e.preventDefault()
-          controller.clearSelection()
-          closeOverlays()
-        } else if (chromeVisible) {
-          e.preventDefault()
-          chromeVisible = false
-        }
-        break
-    }
-  }
-
-  /** The visible bars cover the edge bands, so a tap on a bar's empty area hides them. */
-  function dismissChromeFromBar(e: MouseEvent) {
-    if ((e.target as HTMLElement).closest('button')) return
+    } else if (!chromeVisible && !doc && info.pointerType === 'mouse')
+      void (px < innerWidth / 2 ? controller?.goLeft() : controller?.goRight())
     chromeVisible = false
   }
 
-  // Recolour when an 'auto' theme follows the OS; `appliedTheme` stops an explicit pick
-  // (already applied via onSettingChange) from applying twice.
-  let appliedTheme: ResolvedTheme | null = null
-  function applyAppearance() {
-    appliedTheme = appearance.resolved
-    controller?.applyAppearance(settings)
+  /** Keys, also forwarded from content documents. With a card open: Esc closes, `t` its
+   *  Translation, `e` show-all; Tab, modifiers, Cmd/Ctrl-C pass; Cmd-Z undoes; any other key
+   *  only dismisses. */
+  let heldDismiss = false
+  const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab'])
+  function onKey(e: KeyboardEvent) {
+    const t = e.target as Element | null
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey
+    const k = e.key.toLowerCase()
+    if (plain && session.open && (k === 't' || (k === 'e' && hasEnglish))) {
+      e.preventDefault()
+      return k === 't' ? session.toggleTranslation() : toggleEnglish()
+    }
+    if (t?.closest?.('.popup') && e.key !== 'Escape') return // keys scroll the focused card
+    if (undoFromKeyboard(e)) return
+    if (status !== 'ready' || !controller || e.defaultPrevented) return
+    if (!plain || anySheetOpen) return // a sheet owns the keyboard
+    if (t?.closest?.('input, textarea, select, [contenteditable]')) return
+    const turn = (go: () => Promise<void>) => {
+      e.preventDefault()
+      // A held key that dismissed an overlay doesn't then turn on its repeats.
+      if (!e.repeat) heldDismiss = dismissOverlay()
+      if (!heldDismiss && !(e.repeat && controller!.turning)) void go()
+      if (t?.closest?.('.bar')) chromeVisible = true // keyboard focus stays on the scrubber
+    }
+    switch (e.key) {
+      case 'ArrowLeft':
+        return turn(() => controller!.goLeft())
+      case 'ArrowRight':
+        return turn(() => controller!.goRight())
+      case 'PageDown':
+      case 'ArrowDown':
+        return turn(() => controller!.goForward())
+      case 'PageUp':
+      case 'ArrowUp':
+        return turn(() => controller!.goBackward())
+      case ' ':
+        if (t?.closest?.('button')) return // Space activates a focused button
+        return turn(() => (e.shiftKey ? controller!.goBackward() : controller!.goForward()))
+      case 'Escape':
+        e.preventDefault()
+        if (!dismissOverlay()) chromeVisible = !chromeVisible
+        return
+      case 'Tab':
+        if (session.open) session.focus = true
+        else if (!chromeVisible) chromeVisible = true
+        else return
+        return e.preventDefault()
+    }
+    if (dismissOverlay() || MODIFIERS.has(e.key)) return
+    if (k === 'e' && hasEnglish) toggleEnglish()
   }
-  $effect(() => {
-    if (appearance.resolved !== appliedTheme) untrack(() => controller && applyAppearance())
-  })
 
-  /** Scrubber preview: each TOC entry's section start as a book fraction, built once per open. */
-  let chapterStarts: ChapterStart[] = []
-  const labelAt = (f: number) => chapterAt(chapterStarts, f)
-  /** TOC labels in reading order (the annotations panel groups by these). */
-  const tocLabels = $derived(chapterOrder(toc))
+  /** A tap on a bar's empty area hides the bars; a clicked button gives up focus (Space turns). */
+  function dismissChromeFromBar(e: MouseEvent) {
+    const btn = (e.target as HTMLElement).closest('button')
+    if (!btn) chromeVisible = false
+    else if (e.detail > 0) btn.blur()
+  }
+
+  let lastWidth = typeof window === 'undefined' ? 0 : window.innerWidth
+  function onResize() {
+    if (window.innerWidth === lastWidth) return
+    lastWidth = window.innerWidth
+    dismissOverlay()
+  }
 
   function seek(frac: number) {
-    if (!controller) return
     userInteracted = true
-    closeOverlays()
-    void controller.goToFraction(frac).catch((err) => console.warn('Could not seek', err))
+    dismissOverlay()
+    controller?.goToFraction(frac).catch((err) => console.warn('Could not seek', err))
   }
 
-  function onSettingChange(kind: 'appearance' | 'layout' | 'writingmode' | 'english') {
-    if (!controller) return
-    if (kind === 'english') {
-      closeOverlays() // the card's Translation follows show-all
-      applyAppearance()
+  // Settings reach the engine through these; the controller applies its own at construction.
+  $effect(() => {
+    void [appearance.resolved, settings.fontScale, settings.lineHeight, settings.fontFamily]
+    untrack(() => controller?.applyAppearance(settings))
+  })
+  $effect(() => {
+    void settings.marginScale
+    untrack(() => controller?.applyLayout(settings))
+  })
+  // A writing-mode change rebuilds the controller in place (the Display popover stays open).
+  $effect(() => {
+    void settings.writingMode
+    untrack(() => bookFile && controller && start(bookFile, controller.lastCFI).catch((err) => console.warn('Could not re-open the book', err)))
+  })
+  // Show-all English: the card's Translation follows it, and the page is kept (applyAppearance).
+  let englishSeen = false
+  $effect(() => {
+    void settings.showEnglish
+    untrack(() => {
+      if (!englishSeen) return void (englishSeen = true)
+      if (!controller || opening) return
+      dismissOverlay()
+      controller.applyAppearance(settings)
       maybeHintSideways()
-    } else if (kind === 'appearance') applyAppearance()
-    else if (kind === 'layout') controller.applyLayout(settings)
-    else if (kind === 'writingmode' && bookFile) {
-      closeOverlays() // the re-open replaces every content document
-      controller.reopenForWritingMode(bookFile).catch((err) => console.warn('Could not re-open the book', err))
-    }
-  }
-
-  function warmLookupIfReady() {
-    void isDictReady().then((ok) => {
-      if (ok && !destroyed) void warmupLookup()
     })
+  })
+  $effect(() => {
+    if (dict.ready) untrack(() => void warmupLookup())
+  })
+
+  let openGen = 0
+  let opening = false
+  async function start(file: File, cfi?: string) {
+    const gen = ++openGen
+    opening = true
+    dismissOverlay()
+    controller?.destroy()
+    hasEnglish = false
+    const c = (controller = new ReaderController(host, settings, {
+      onRelocate, onLoad, onTap, onTurn, onSelection, onKey, onExternalLink, dismissOverlay,
+      onSelectionCleared: () => (sel = null),
+      onLink: () => jumpTo(),
+      onEnglish: () => (hasEnglish = true),
+    }))
+    // Before open: each section then draws its own highlights as it loads.
+    c.setHighlights(annotations.items.filter((a) => a.kind === 'highlight').map((a) => a.cfi))
+    await c.open(file, cfi)
+    if (gen !== openGen || destroyed) return
+    opening = false
+    toc = c.view.book?.toc ?? []
+    rtlBook = c.bookDir === 'rtl'
+    vertical = c.vertical
+    chapters = chapterStarts(toc, c.view.getSectionFractions(), (h) => c.view.book.resolveHref(h))
+    maybeHintSideways()
   }
 
   // Shed the worker's resident trie only after a long backgrounding (iOS kills memory-heavy
   // hidden tabs). Not on every hide: taps during a rebuild fall back to greedy segmentation.
-  const LOOKUP_IDLE_DISPOSE_MS = 60_000
   let disposeTimer: number | undefined
   function onVisibility() {
+    clearTimeout(disposeTimer)
     if (document.hidden) {
-      saveProgress.flush()
-      if (disposeTimer) clearTimeout(disposeTimer)
-      disposeTimer = window.setTimeout(() => {
-        disposeTimer = undefined
-        if (document.hidden) disposeLookup()
-      }, LOOKUP_IDLE_DISPOSE_MS)
+      disposeTimer = window.setTimeout(() => document.hidden && disposeLookup(), 60_000)
     } else {
-      if (disposeTimer) {
-        clearTimeout(disposeTimer)
-        disposeTimer = undefined
-      }
       // iOS may have reclaimed the worker without an onerror; re-warm a dead one.
       void pingLookup().then((alive) => {
-        if (!alive && !destroyed && !document.hidden) warmLookupIfReady()
+        if (!alive && !destroyed && !document.hidden && dict.ready) void warmupLookup()
       })
     }
   }
-  function onPageHide() {
-    saveProgress.flush()
+
+  let hintId = 0
+  // The hint has done its job once a card opens; it would otherwise sit under the card.
+  $effect(() => {
+    if (session.open && hintId && toast.current?.id === hintId) dismissToast()
+  })
+  function showFirstHint() {
+    if (localStorage.getItem('tsuzuri:hinted')) return
+    localStorage.setItem('tsuzuri:hinted', '1')
+    hintId = showToast({
+      message:
+        tapVerb() === 'Click'
+          ? 'Click a word to define · ←/→ or Space to turn · Esc for menus'
+          : 'Tap a word to define · swipe to turn · tap an edge for menus',
+      duration: 6000,
+    })
   }
 
-  /** DEV only, for `__tsuzuri`. */
+  /** DEV-only hook: the content document is in a closed shadow DOM, so the harness has no
+   *  other way in. Tree-shaken from production. */
   let lastDoc: Document | null = null
   function onLoad(doc: Document) {
     if (import.meta.env.DEV) lastDoc = doc
   }
-
-  /** DEV-only hook: the content document is in a closed shadow DOM, so the tap-accuracy
-   *  harness has no other way in. Tree-shaken from production. */
-  function installDevHook() {
-    if (!import.meta.env.DEV) return
-    ;(window as any).__tsuzuri = {
-      get doc() {
-        return lastDoc
-      },
-      get controller() {
-        return controller
-      },
-      get dictState() {
-        return card.state
-      },
-      dict,
-      extractTextAt,
-      lookupAt,
-    }
+  const devHook = {
+    get doc() { return lastDoc },
+    get controller() { return controller },
+    get dictState() { return session.state },
+    extractTextAt,
+    lookupAt: (text: string, offset: number) => lookupOutcome(text, offset).then((o) => (o.kind === 'hit' ? o.result : null)),
   }
 
   onMount(async () => {
     prefetchEngine()
-    warmLookupIfReady()
+    // Publish the installed dictionary's state now; otherwise `dict.ready` waits for Settings.
+    void getDb().catch(() => {})
+    setHighlightPainter(bookId, (cfi) => void controller?.addHighlight(cfi).catch(() => {}))
     try {
-      const [m, file, progress] = await Promise.all([
-        getBookMeta(bookId),
-        getBookFile(bookId),
-        getProgress(bookId),
-        loadAnnotations(bookId),
-      ])
+      const all = [getBookMeta(bookId), getBookFile(bookId), loadProgress(bookId), loadAnnotations(bookId)] as const
+      const [m, file, progress] = await Promise.all(all)
       if (destroyed) return
       // Meta without bytes: the blob was evicted (e.g. WebKit's 7-day rule).
-      if (!file)
-        throw new Error(
-          m
-            ? 'This book’s file is no longer on this device — its data may have been cleared. Please re-import the EPUB.'
-            : 'Book file not found in storage.',
-        )
+      if (!file) throw new Error('Book file not found on this device.')
       meta = m ?? null
-      bookFile = file
       if (progress) {
-        fraction = progress.fraction ?? 0
+        if (Number.isFinite(progress.fraction)) fraction = progress.fraction
         currentCFI = progress.cfi ?? ''
         if (progress.label) sectionLabel = progress.label
       }
-      controller = new ReaderController(host, settings, {
-        onRelocate,
-        onLoad,
-        onTap,
-        onTurn,
-        onSelection,
-        onSelectionCleared: clearSel,
-        onShowAnnotation,
-        onKey,
-        onEnglish: () => (hasEnglish = true),
-      })
-      // Before open: each section then draws its own highlights as it loads.
-      controller.setHighlights(annotations.items.filter((a) => a.kind === 'highlight').map((a) => a.cfi))
-      appliedTheme = appearance.resolved
-      await controller.open(file, progress?.cfi)
+      await start(file, progress?.cfi)
       if (destroyed) return
+      bookFile = file
       status = 'ready'
-      toc = controller.view.book?.toc ?? []
-      rtlBook = controller.bookDir === 'rtl'
-      const view = controller.view
-      chapterStarts = buildChapterIndex(toc, view.getSectionFractions() ?? [], view.book?.resolveHref?.bind(view.book))
-      installDevHook()
-      maybeHintSideways()
-      document.addEventListener('visibilitychange', onVisibility)
-      window.addEventListener('pagehide', onPageHide)
+      if (import.meta.env.DEV) (window as any).__tsuzuri = devHook
+      showFirstHint()
     } catch (err) {
       if (destroyed) return
       console.error(err)
-      errorMsg = err instanceof Error ? err.message : 'Could not open this book.'
+      openError = friendlyOpenError(err)
       status = 'error'
     }
   })
 
   onDestroy(() => {
     destroyed = true
-    if (disposeTimer) clearTimeout(disposeTimer)
-    document.removeEventListener('visibilitychange', onVisibility)
-    window.removeEventListener('pagehide', onPageHide)
-    saveProgress.flush()
+    setHighlightPainter(bookId, null)
+    clearTimeout(disposeTimer)
+    dismissOverlay()
     controller?.destroy()
     controller = null
     disposeLookup()
     clearAnnotations()
-    card.close()
-    clearSel()
     lastDoc = null
     if (import.meta.env.DEV) delete (window as any).__tsuzuri
   })
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onresize={onResize} />
+<svelte:document onvisibilitychange={onVisibility} />
 
-<div class="reader" class:chrome={chromeVisible}>
+<!-- inert while a sheet is up: focus and taps stay in the dialog (sheets and the card are siblings). -->
+<div class="reader" inert={anySheetOpen} onclickcapture={guardGhostClick}>
   <div class="view-host" bind:this={host}></div>
 
   {#if status === 'loading'}
     <LoadingScreen title={loadingTitle} onback={openShelf} />
   {:else if status === 'error'}
-    <div class="overlay error" role="alert">
-      <p>{errorMsg}</p>
-      <button class="btn btn-tinted" onclick={openShelf}>Back to library</button>
+    <div class="overlay">
+      <StateMessage
+        icon="book"
+        title={openError.title}
+        body={openError.body}
+        primary={{ label: 'Back to Library', run: openShelf }}
+        secondary={{ label: 'Remove from Library', run: () => (trashBook(bookId), openShelf()) }}
+      />
     </div>
   {/if}
 
-  <!-- No backdrop-filter: it stays on screen through page slides. -->
-  {#if status === 'ready' && isBookmarked}
+  {#if status === 'ready' && isBookmarked && !chromeVisible}
     <div class="ribbon" class:rtl={rtlBook} aria-hidden="true"></div>
   {/if}
 
@@ -556,26 +498,18 @@
       out:fly={{ y: -12, duration: dur(DUR.fast) }}
     >
       <div class="group start">
-        <button class="icon-btn" onclick={openShelf} aria-label="Library">
-          <Icon name="chevron-left" />
-        </button>
+        <button class="icon-btn" onclick={openShelf} aria-label="Library"><Icon name="chevron-left" /></button>
       </div>
       <div class="title" lang="ja">{meta?.title ?? ''}</div>
       <div class="group end">
         {#if hasEnglish}
-          <button
-            class="icon-btn"
-            class:on={settings.showEnglish}
-            onclick={toggleEnglish}
-            aria-label={settings.showEnglish ? 'Hide English' : 'Show English'}
-            title={settings.showEnglish ? 'Hide English (E)' : 'Show English (E)'}
-            aria-pressed={settings.showEnglish}
-          >
+          {@const label = settings.showEnglish ? 'Hide English' : 'Show English'}
+          <button class="icon-btn" class:on={settings.showEnglish} onclick={toggleEnglish} aria-label={label} title="{label} (E)" aria-pressed={settings.showEnglish}>
             <Icon name="languages" />
           </button>
         {/if}
         <button class="icon-btn" onclick={() => (annotationsOpen = true)} aria-label="Highlights & Bookmarks">
-          <Icon name="highlighter" />
+          <Icon name="annotations" />
         </button>
         <button bind:this={displayBtn} class="icon-btn" onclick={() => (settingsOpen = true)} aria-label="Display settings">
           <Icon name="aa" />
@@ -590,69 +524,55 @@
       in:fly={{ y: 16, duration: dur(DUR.base), easing: cubicOut }}
       out:fly={{ y: 12, duration: dur(DUR.fast) }}
     >
-      <button class="icon-btn" onclick={() => (tocOpen = true)} aria-label="Contents">
-        <Icon name="list" />
-      </button>
+      <button class="icon-btn" onclick={() => (tocOpen = true)} aria-label="Contents"><Icon name="list" /></button>
       <div class="progress">
-        <ProgressScrubber {fraction} {sectionLabel} {labelAt} onseek={seek} />
+        <ProgressScrubber {fraction} {sectionLabel} labelAt={(f) => chapterAt(chapters, f)} onseek={seek} rtl={rtlBook} />
       </div>
-      <button
-        class="icon-btn"
-        class:on={isBookmarked}
-        onclick={toggleBookmark}
-        aria-label={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}
-      >
+      <button class="icon-btn" class:on={isBookmarked} onclick={toggleBookmark} aria-label={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}>
         <Icon name="bookmark" fill={isBookmarked} />
       </button>
     </footer>
   {/if}
 
-  <!-- Reading % while the chrome is hidden; no backdrop-filter (stays up through slides). -->
-  {#if status === 'ready' && !chromeVisible}
-    <div class="page-pct" aria-hidden="true" transition:fade={{ duration: dur(DUR.fast) }}>
-      {Math.round(fraction * 100)}%
-    </div>
+  <!-- Not under a card or toast, which would half-cover it. -->
+  {#if status === 'ready' && !chromeVisible && !session.open && !toast.current}
+    <div class="page-pct" aria-hidden="true" transition:fade={{ duration: dur(DUR.fast) }}>{Math.round(fraction * 100)}%</div>
   {/if}
 </div>
 
+{#snippet loadFailed()}
+  <p class="load-failed">Couldn’t load this panel. <button class="btn" onclick={() => location.reload()}>Reload</button></p>
+{/snippet}
+
 <Sheet bind:open={tocOpen} title="Contents">
-  <TocSheet {toc} currentId={currentTocId} currentLabel={sectionLabel} onnavigate={navigate} />
+  {#await import('./TocSheet.svelte') then m}
+    <m.default {toc} currentId={currentTocId} currentLabel={sectionLabel} onnavigate={jumpTo} />
+  {:catch}{@render loadFailed()}
+  {/await}
 </Sheet>
 
-<!-- Undimmed, so text changes are judged against the page. -->
 <Sheet bind:open={settingsOpen} title="Display" variant="popover" anchor={displayBtn}>
-  <ReaderSettings {hasEnglish} onchange={onSettingChange} />
+  {#await import('./ReaderSettings.svelte') then m}<m.default {hasEnglish} />{:catch}{@render loadFailed()}{/await}
 </Sheet>
 
 <Sheet bind:open={annotationsOpen} title="Highlights & Bookmarks">
-  <AnnotationsPanel chapterOrder={tocLabels} onnavigate={navAnnotation} onremove={onRemoveAnnotation} />
+  {#await import('./AnnotationsPanel.svelte') then m}<m.default onnavigate={jumpTo} onremove={onRemoveAnnotation} />{:catch}{@render loadFailed()}{/await}
 </Sheet>
 
-<DictionaryPopup
-  open={card.state.open}
-  anchor={card.state.anchor}
-  vertical={card.state.vertical}
-  loading={card.state.loading}
-  needsDownload={card.state.needsDownload}
-  result={card.state.result}
-  highlighted={card.state.highlighted}
-  translation={card.state.translation}
-  translationOpen={card.state.translationOpen}
-  onclose={closeOverlays}
-  ondownload={card.downloadDict}
-  ontogglehighlight={card.toggleWordHighlight}
-  ontoggletranslation={card.toggleTranslation}
-/>
+<DictionaryPopup {session} onsave={saveWord} onremove={unsaveWord} ondownload={downloadDict} />
 
-<SelectionToolbar
-  open={sel.open}
-  rect={sel.rect}
-  canHighlight={!sel.english}
-  onHighlight={createHighlight}
-  onCopy={copySelection}
-/>
+<SelectionToolbar open={!!sel} rect={sel?.rect} {vertical} canHighlight={!!sel && !selectionIsEnglish(sel.range)} onHighlight={createHighlight} onCopy={copySelection} />
 
 <style>
+  .load-failed {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-4) 0;
+    color: var(--ink-soft);
+    font-size: var(--fs-callout);
+  }
   .reader {
     position: fixed;
     top: 0;
@@ -669,12 +589,11 @@
   .view-host {
     position: absolute;
     inset: 0;
-    /* keep text clear of the notch / home indicator even when chrome is hidden */
     padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
     box-sizing: border-box;
   }
 
-  /* Both capsules must fit inside the chrome-toggle band (12% of vh, 80–160px). */
+  /* Both capsules must fit inside the chrome-toggle band (12% of vh, 112–160px). */
   .bar {
     position: absolute;
     z-index: var(--z-bars);
@@ -761,11 +680,13 @@
     }
   }
 
-  /* iPad / wide screens: a roomier top capsule, a centred bottom capsule. */
-  @media (min-width: 768px) {
+  @media (min-width: 768px) and (min-height: 500px) {
     .bar {
-      left: calc(var(--safe-left) + var(--sp-4));
-      right: calc(var(--safe-right) + var(--sp-4));
+      left: 50%;
+      right: auto;
+      width: min(760px, calc(100vw - 2 * var(--sp-4) - var(--safe-left) - var(--safe-right)));
+      /* `translate`, not `transform`: the fly transition animates `transform`. */
+      translate: -50% 0;
       min-height: 52px;
       padding: var(--sp-1);
     }
@@ -778,14 +699,8 @@
     }
     .bar.bottom {
       bottom: calc(var(--safe-bottom) + var(--sp-3));
-      left: 50%;
-      right: auto;
-      width: min(680px, calc(100vw - 2 * var(--sp-4) - var(--safe-left) - var(--safe-right)));
-      /* `translate`, not `transform`: the fly transition animates `transform`. */
-      translate: -50% 0;
     }
     .title {
-      max-width: 52vw;
       font-size: var(--fs-callout);
     }
   }
@@ -796,16 +711,6 @@
     z-index: var(--z-overlay);
     display: grid;
     place-content: center;
-    justify-items: center;
-    gap: var(--sp-4);
     background: var(--paper);
-    color: var(--ink-soft);
-    text-align: center;
-    padding: var(--sp-6);
-  }
-  .overlay p {
-    margin: 0;
-    max-width: 34ch;
-    line-height: 1.5;
   }
 </style>
