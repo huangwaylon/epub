@@ -10,23 +10,19 @@ import {
 } from '../services/catalog'
 import { supersedeBook } from '../services/library'
 import { requestPersistence } from '../services/storage/persist'
-import { library, refreshLibrary } from './library.svelte'
+import { library, pending, refreshLibrary } from './library.svelte'
 import { showToast } from './toast.svelte'
 
 /** Bundled books and their download state. Status is derived: an entry whose id is in the
- *  library is downloaded, so deleting the book makes it available again. */
+ *  library is downloaded, so deleting the book makes it available again. A book in its Undo
+ *  window counts as present (never offered, never an Update source). */
 export const catalog = $state<{
   entries: CatalogEntry[]
   loaded: boolean
   /** The catalog itself failed to load (offline before the SW cached it). */
   error: string | null
   jobs: Record<string, Job>
-}>({
-  entries: [],
-  loaded: false,
-  error: null,
-  jobs: {},
-})
+}>({ entries: [], loaded: false, error: null, jobs: {} })
 
 let loading: Promise<void> | null = null
 
@@ -49,24 +45,13 @@ export function loadCatalog(fetchImpl?: typeof fetch): Promise<void> {
 }
 
 function libraryIds(): Set<string> {
-  return new Set(library.books.map((b) => b.id))
+  return new Set([...library.books.map((b) => b.id), ...pending])
 }
 
-/** Library books that came from the catalog, by slug. */
-function librarySlugs(): Map<string, string> {
-  const slugs = new Set(catalog.entries.map((e) => e.slug))
-  const out = new Map<string, string>()
-  for (const b of library.books) {
-    const slug = bookSlug(b, slugs)
-    if (slug) out.set(slug, b.id)
-  }
-  return out
-}
-
-/** Library id of an older build of `entry`, if the user has one. */
+/** Library id of an older build of `entry` (same slug), if the user has one. */
 function outdatedCopy(entry: CatalogEntry): string | undefined {
-  const id = librarySlugs().get(entry.slug)
-  return id && id !== entry.id ? id : undefined
+  const slugs = new Set(catalog.entries.map((e) => e.slug))
+  return library.books.find((b) => b.id !== entry.id && bookSlug(b, slugs) === entry.slug)?.id
 }
 
 export function entryStatus(entry: CatalogEntry): EntryStatus {
@@ -85,12 +70,11 @@ const inflight = new Map<string, Promise<boolean>>()
 
 /** Returns true when the book is (now) in the library. `quiet` suppresses the toasts (batch).
  *  A second call for a book already downloading joins that download. */
-export function downloadBook(
-  id: string,
-  opts: { quiet?: boolean; fetchImpl?: typeof fetch } = {},
-): Promise<boolean> {
+export function downloadBook(id: string, opts: { quiet?: boolean; fetchImpl?: typeof fetch } = {}): Promise<boolean> {
   const entry = catalog.entries.find((e) => e.id === id)
   if (!entry) return Promise.resolve(false)
+  // Downloading a book in its Undo window cancels the delete.
+  if (pending.delete(id)) return refreshLibrary().then(() => true)
   if (libraryIds().has(id)) return Promise.resolve(true)
   let job = inflight.get(id)
   if (!job) {

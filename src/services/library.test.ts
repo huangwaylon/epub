@@ -38,8 +38,13 @@ describe('importEpub', () => {
     vi.stubGlobal('navigator', {}) // no OPFS → bytes go to the IndexedDB fallback
     vi.resetModules()
     const view = await import('../vendor/foliate-js/view.js')
-    ;(view.makeBook as any).mockResolvedValue({ metadata: { title: { ja: '月と猫' } }, dir: 'rtl' })
+    ;(view.makeBook as any).mockResolvedValue({
+      metadata: { title: { ja: '月と猫' } },
+      dir: 'rtl',
+      sections: [{ linear: 'no' }, {}],
+    })
     return {
+      makeBook: view.makeBook as any,
       lib: await import('./library'),
       blobs: await import('./storage/blobs'),
       db: await import('./storage/db'),
@@ -49,7 +54,8 @@ describe('importEpub', () => {
 
   it('stores bytes and parsed metadata', async () => {
     const { lib, blobs } = await fresh()
-    const meta = await lib.importEpub(epub())
+    const { book: meta, existed } = await lib.importEpub(epub())
+    expect(existed).toBe(false)
     expect(meta.title).toBe('月と猫')
     expect(meta.dir).toBe('rtl')
     expect(await blobs.hasBook(meta.id)).toBe(true)
@@ -57,11 +63,12 @@ describe('importEpub', () => {
 
   it('re-importing a book whose bytes are missing restores them', async () => {
     const { lib, blobs } = await fresh()
-    const meta = await lib.importEpub(epub())
+    const { book: meta } = await lib.importEpub(epub())
     await blobs.deleteBook(meta.id)
     expect(await blobs.hasBook(meta.id)).toBe(false)
     const again = await lib.importEpub(epub())
-    expect(again.id).toBe(meta.id)
+    expect(again.existed).toBe(true)
+    expect(again.book.id).toBe(meta.id)
     expect(await blobs.hasBook(meta.id)).toBe(true)
   })
 
@@ -79,5 +86,145 @@ describe('importEpub', () => {
     vi.restoreAllMocks()
     expect(blobWritten).toBe(true)
     expect(await handle.getAll('bookBlobs')).toEqual([])
+  })
+
+  it('rejects random bytes as not-epub and rolls the bytes back', async () => {
+    const { lib, db, makeBook } = await fresh()
+    makeBook.mockRejectedValueOnce(new Error('End of central directory record signature not found'))
+    const err = await lib.importEpub(epub()).catch((e) => e)
+    expect(err).toBeInstanceOf(lib.ImportError)
+    expect(err.code).toBe('not-epub')
+    expect(lib.friendlyOpenError(err).title).toMatch(/can’t be opened/)
+    const handle = await db.db()
+    expect(await handle.getAll('bookBlobs')).toEqual([])
+    expect(await handle.getAll('books')).toEqual([])
+  })
+
+  it('rejects an EPUB without linear spine items as empty', async () => {
+    const { lib, db, makeBook } = await fresh()
+    makeBook.mockClear().mockResolvedValueOnce({ metadata: {}, sections: [{ linear: 'no' }] })
+    await expect(lib.importEpub(epub())).rejects.toMatchObject({ code: 'empty' })
+    expect(makeBook).toHaveBeenCalledTimes(1) // not retried
+    expect(await (await db.db()).getAll('bookBlobs')).toEqual([])
+  })
+
+  it('a checksum mismatch stores nothing; known metadata skips the parse', async () => {
+    const { lib, db, makeBook } = await fresh()
+    makeBook.mockClear()
+    const err = await lib.importEpub(epub(), { expectedId: '0'.repeat(64) }).catch((e) => e)
+    expect(err).toBeInstanceOf(lib.ChecksumError)
+    expect(await (await db.db()).getAll('books')).toEqual([])
+    const { book } = await lib.importEpub(epub(), { meta: { title: 'K', author: '', language: 'ja', dir: 'rtl' } })
+    expect(book.title).toBe('K')
+    expect(makeBook).not.toHaveBeenCalled()
+  })
+
+  it('supersedeBook moves progress and highlights, then purges the old copy at once', async () => {
+    const { lib, db, blobs } = await fresh()
+    const meta = { title: 'A', author: '', language: 'ja', dir: 'rtl' as const }
+    const old = (await lib.importEpub(epub(), { meta })).book
+    const neu = (await lib.importEpub(new File([new Uint8Array([4])], 'a.epub'), { meta })).book
+    await db.putProgress({ bookId: old.id, cfi: 'c', fraction: 0.4, updatedAt: 1 })
+    await db.putAnnotation({ id: 'h', bookId: old.id, kind: 'highlight', cfi: 'x', text: 't', createdAt: 1 })
+    await lib.supersedeBook(old.id, neu.id)
+    expect(await db.getBookMeta(old.id)).toBeUndefined()
+    expect(await blobs.hasBook(old.id)).toBe(false)
+    expect((await db.getProgress(neu.id))?.fraction).toBe(0.4)
+    expect((await db.getAnnotations(neu.id)).map((a) => a.id)).toEqual(['h'])
+    expect(lib.pendingDelete.size).toBe(0)
+  })
+})
+
+describe('deferred delete', () => {
+  async function fresh() {
+    const { IDBFactory } = await import('fake-indexeddb')
+    globalThis.indexedDB = new IDBFactory()
+    vi.stubGlobal('navigator', {})
+    vi.stubGlobal('$state', <T>(v: T) => v) // rune stores outside the Svelte compiler
+    vi.resetModules()
+    const view = await import('../vendor/foliate-js/view.js')
+    ;(view.makeBook as any).mockResolvedValue({ metadata: { title: 'Cat' }, sections: [{}] })
+    const store = await import('../stores/library.svelte')
+    const toast = await import('../stores/toast.svelte')
+    const db = await import('./storage/db')
+    const blobs = await import('./storage/blobs')
+    await store.importFiles([cat()])
+    const id = store.library.books[0].id
+    await db.putProgress({ bookId: id, cfi: 'c', fraction: 0.5, updatedAt: 1 })
+    await db.putAnnotation({ id: 'a1', bookId: id, kind: 'highlight', cfi: 'x', text: 't', createdAt: 1 })
+    return { store, toast, db, blobs, id }
+  }
+  const cat = () => new File([new Uint8Array([9, 8, 7])], 'cat.epub')
+  const ids = (store: { library: { books: { id: string }[] } }) => store.library.books.map((b) => b.id)
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+
+  it('hides the book at once and keeps it through refreshes in the window', async () => {
+    const { store, toast, id } = await fresh()
+    store.trashBook(id)
+    expect(ids(store)).toEqual([])
+    expect(toast.toast.current?.message).toBe('Book removed')
+    await store.refreshLibrary()
+    expect(ids(store)).toEqual([])
+  })
+
+  it('Undo restores the book with its progress', async () => {
+    const { store, toast, db, id } = await fresh()
+    store.trashBook(id)
+    toast.actOnToast()
+    await settle()
+    expect(ids(store)).toEqual([id])
+    expect(store.library.progress[id]?.fraction).toBe(0.5)
+    expect(await db.getAnnotations(id)).toHaveLength(1)
+  })
+
+  it('expiry removes bytes, rows, progress and annotations', async () => {
+    const { store, toast, db, blobs, id } = await fresh()
+    store.trashBook(id)
+    toast.dismissToast()
+    await settle()
+    expect(await blobs.hasBook(id)).toBe(false)
+    expect(await db.getBookMeta(id)).toBeUndefined()
+    expect(await db.getProgress(id)).toBeUndefined()
+    expect(await db.getAnnotations(id)).toEqual([])
+    expect(await (await db.db()).getAll('bookBlobs')).toEqual([])
+  })
+
+  it('re-importing in the window cancels the delete', async () => {
+    const { store, toast, db, blobs, id } = await fresh()
+    store.trashBook(id)
+    await store.importFiles([cat()])
+    expect(ids(store)).toEqual([id])
+    toast.dismissToast()
+    await settle()
+    expect(await blobs.hasBook(id)).toBe(true)
+    expect(await db.getAnnotations(id)).toHaveLength(1)
+    expect(ids(store)).toEqual([id])
+  })
+
+  it('a re-import racing an in-flight purge waits it out and keeps the book', async () => {
+    const { store, blobs, id } = await fresh()
+    const lib = await import('./library')
+    store.trashBook(id)
+    const purge = lib.purgeBook(id)
+    const again = await lib.importEpub(cat())
+    await purge
+    expect(again.existed).toBe(false)
+    expect(await blobs.hasBook(id)).toBe(true)
+    expect((await lib.listBooks()).map((b) => b.id)).toEqual([id])
+  })
+})
+
+describe('import error toast', () => {
+  it('names up to three failed files, then +N more', async () => {
+    vi.stubGlobal('$state', <T>(v: T) => v)
+    vi.stubGlobal('navigator', {})
+    vi.resetModules()
+    const view = await import('../vendor/foliate-js/view.js')
+    ;(view.makeBook as any).mockRejectedValue(new Error('bad zip'))
+    const store = await import('../stores/library.svelte')
+    const toast = await import('../stores/toast.svelte')
+    const files = ['a', 'b', 'c', 'd'].map((n, i) => new File([new Uint8Array([i])], `${n}.epub`))
+    await store.importFiles(files)
+    expect(toast.toast.current?.message).toMatch(/^“a.epub”, “b.epub”, “c.epub” \+1 more couldn’t be opened/)
   })
 })

@@ -33,6 +33,7 @@ function makeFakeOpfs(behaviour: {
   getDirectoryThrows?: boolean
 } = {}) {
   const files = new Map<string, { bytes?: Uint8Array }>()
+  const abortWritable = vi.fn(async () => {})
 
   const getFileHandle = vi.fn(async (name: string, opts?: { create?: boolean }) => {
     if (!files.has(name)) {
@@ -49,12 +50,17 @@ function makeFakeOpfs(behaviour: {
           throw new DOMException('quota', 'QuotaExceededError')
         }),
         close: vi.fn(async () => {}),
+        abort: abortWritable,
       }))
     }
     return fh
   })
 
   const removeEntry = vi.fn(async (name: string) => {
+    // An open writable locks the entry; it must be aborted first.
+    if (behaviour.failWrite && !abortWritable.mock.calls.length) {
+      throw new DOMException('locked', 'NoModificationAllowedError')
+    }
     files.delete(name)
   })
 
@@ -73,7 +79,7 @@ function makeFakeOpfs(behaviour: {
     return root
   })
 
-  return { booksDir, root, getDirectory, getFileHandle, removeEntry, files }
+  return { booksDir, root, getDirectory, getFileHandle, removeEntry, abortWritable, files }
 }
 
 function stubNavigator(storage: unknown, { createWritable = true } = {}) {
@@ -134,8 +140,11 @@ describe('blobs putBook orphan cleanup', () => {
 
     await expect(putBook('bad', new Blob([new Uint8Array([9])]))).rejects.toBeDefined()
 
-    // The zero-length file created by getFileHandle({create:true}) is cleaned up.
+    // The open writable is released, then the zero-length file created by
+    // getFileHandle({create:true}) is cleaned up.
+    expect(fake.abortWritable).toHaveBeenCalled()
     expect(fake.removeEntry).toHaveBeenCalledWith('bad.epub')
+    expect(fake.files.has('bad.epub')).toBe(false)
   })
 })
 

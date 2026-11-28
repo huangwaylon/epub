@@ -163,5 +163,5 @@ export async function downloadEntry(entry: CatalogEntry, opts: DownloadOptions =
     slug: entry.slug,
   }
   const file = new File([bytes], entry.file, { type: 'application/epub+zip' })
-  return importEpub(file, { expectedId: entry.id, meta })
+  return (await importEpub(file, { expectedId: entry.id, meta })).book
 }

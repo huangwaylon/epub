@@ -49,13 +49,16 @@ export async function putBook(id: string, data: Blob | ArrayBuffer): Promise<voi
   if (dir) {
     try {
       const fh = await dir.getFileHandle(fileName(id), { create: true })
+      let w: FileSystemWritableFileStream | undefined
       try {
-        const w = await fh.createWritable()
+        w = await fh.createWritable()
         await w.write(blob)
         await w.close()
         return
       } catch (err) {
-        // Don't leave the (partial) file created above counting against quota.
+        // Release the open writable (it locks the entry), then don't leave the (partial)
+        // file created above counting against quota.
+        await w?.abort().catch(() => {})
         await dir.removeEntry(fileName(id)).catch(() => {})
         throw err
       }
@@ -87,8 +90,11 @@ export async function hasBook(id: string): Promise<boolean> {
   return (await getBookFile(id)) !== null
 }
 
+/** Throws if the OPFS file exists but can't be removed (so a purge retries later). */
 export async function deleteBook(id: string): Promise<void> {
   const dir = await getBooksDir()
-  await dir?.removeEntry(fileName(id)).catch(() => {})
+  await dir?.removeEntry(fileName(id)).catch((err) => {
+    if ((err as DOMException)?.name !== 'NotFoundError') throw err
+  })
   await deleteBlobFallback(id).catch(() => {})
 }
