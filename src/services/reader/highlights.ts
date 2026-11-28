@@ -1,45 +1,25 @@
 /**
  * Highlight painting: the render truth (`#highlights`, CFIs) and the section sweeps that
  * paint it through foliate's overlayer. Records live in the `annotations` store; this only
- * decides what is drawn, and when.
+ * decides what is drawn, and when. English is never painted (TSUZURI PATCH 11).
  */
-// @ts-ignore — vendored JS module, no type declarations
-import { Overlayer } from '../../vendor/foliate-js/overlayer.js'
-import { HIGHLIGHT_HEX } from '../types'
 import { nearestFirst } from '../cfi'
-import { rectsOutsideEnglish } from '../translation'
-import type { Timers } from './timers'
 import type { FoliateView } from './types'
 
-/** Highlights drawn per task in a section sweep. */
-const HIGHLIGHT_DRAW_CHUNK = 24
-/** `Timers` key of the sweep's next chunk. */
-const REDRAW = 'redraw'
-
-/** The `draw-annotation` handler: the only place a highlight is painted. Re-run on every
- *  overlay redraw, so English shown / hidden since is honoured. */
-export function drawHighlight(detail: { draw: (func: unknown, opts: object) => void; range: Range }): void {
-  const { draw, range } = detail
-  draw((rects: DOMRectList, opts: object) => Overlayer.highlight(rectsOutsideEnglish(range, rects), opts), {
-    color: HIGHLIGHT_HEX,
-  })
-}
+const HIGHLIGHT_DRAW_CHUNK = 24 // highlights drawn per task in a section sweep
 
 export class HighlightPainter {
   #view: FoliateView
-  #timers: Timers
   #lastCFI: () => string
-  /** Highlighted CFIs: the render truth for overlays. */
   #highlights = new Set<string>()
   /** Highlight CFI → spine index, so a section draw only touches its own highlights. */
   #index = new Map<string, number>()
-  /** A newer sweep (or `cancel`) abandons the one in flight. */
-  #gen = 0
+  #gen = 0 // a newer sweep (or `cancel`) abandons the one in flight
+  #timer: number | undefined
 
-  /** `lastCFI`: the reading position, for nearest-first ordering. */
-  constructor(view: FoliateView, timers: Timers, lastCFI: () => string) {
+  /** `lastCFI`: the reading position, for the nearest-first order. */
+  constructor(view: FoliateView, lastCFI: () => string) {
     this.#view = view
-    this.#timers = timers
     this.#lastCFI = lastCFI
   }
 
@@ -64,36 +44,27 @@ export class HighlightPainter {
     if (loaded.size) this.drawSections(loaded)
   }
 
-  /** Abandon the sweep in flight. */
   cancel(): void {
     this.#gen++
-    this.#timers.clear(REDRAW)
+    clearTimeout(this.#timer)
   }
 
   loadedIndices(): Set<number> {
-    const out = new Set<number>()
+    let contents: { index?: number }[] = []
     try {
-      for (const c of this.#view.renderer?.getContents?.() ?? []) if (typeof c.index === 'number') out.add(c.index)
+      contents = this.#view.renderer?.getContents?.() ?? []
     } catch {
       /* renderer not ready */
     }
-    return out
+    return new Set(contents.map((c) => c.index).filter((i): i is number => typeof i === 'number'))
   }
 
-  /**
-   * Draw the given sections' highlights nearest-first around `lastCFI`, in chunks that
-   * yield between tasks: every looked-up word is highlighted, and each draw re-anchors and
-   * measures a Range. A newer sweep abandons the one in flight.
-   */
+  /** Draw the given sections' highlights nearest-first around `lastCFI`, in chunks that
+   *  yield between tasks (each draw re-anchors and measures a Range). */
   drawSections(indices: Set<number>): void {
     this.cancel()
     const gen = this.#gen
-    if (!indices.size) return
-    let cfis: string[] = []
-    for (const cfi of this.#highlights) {
-      const i = this.#indexFor(cfi)
-      if (i !== undefined && indices.has(i)) cfis.push(cfi)
-    }
+    let cfis = [...this.#highlights].filter((cfi) => indices.has(this.#indexFor(cfi) ?? -1))
     if (!cfis.length) return
     const at = this.#lastCFI()
     if (at && cfis.length > HIGHLIGHT_DRAW_CHUNK) cfis = nearestFirst(cfis, at)
@@ -101,20 +72,18 @@ export class HighlightPainter {
       if (gen !== this.#gen) return
       const to = Math.min(from + HIGHLIGHT_DRAW_CHUNK, cfis.length)
       for (let i = from; i < to; i++) void this.#view.addAnnotation({ value: cfis[i] }).catch(() => {})
-      if (to < cfis.length) this.#timers.set(REDRAW, () => drawChunk(to), 0)
+      if (to < cfis.length) this.#timer = window.setTimeout(() => drawChunk(to), 0)
     }
     drawChunk(0)
   }
 
   #indexFor(cfi: string): number | undefined {
     let idx = this.#index.get(cfi)
-    if (idx === undefined) {
-      try {
-        idx = this.#view.resolveCFI(cfi)?.index
-      } catch {
-        idx = undefined
-      }
-      if (idx !== undefined) this.#index.set(cfi, idx)
+    if (idx !== undefined) return idx
+    try {
+      if ((idx = this.#view.resolveCFI(cfi)?.index) !== undefined) this.#index.set(cfi, idx)
+    } catch {
+      /* unresolvable */
     }
     return idx
   }

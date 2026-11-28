@@ -1,7 +1,8 @@
 /**
  * The English inserted into bundled books (docs/translation.md): a
  * `<span class="tsuzuri-en" data-tz="N">` directly after each translated unit — a leaf
- * block, or one `<br>`-separated line of it. Pure DOM helpers, no framework imports.
+ * block, or one `<br>`-separated line of it — and the Range/text helpers the reader shares.
+ * Pure DOM helpers, no framework imports.
  */
 
 export const EN_CLASS = 'tsuzuri-en'
@@ -9,8 +10,7 @@ export const EN_CLASS = 'tsuzuri-en'
 export const UNIT_HIGHLIGHT = 'tz-unit'
 /** In the `<head>` of every chapter that carries English. */
 export const EN_META_SELECTOR = 'meta[name="tsuzuri-translated"]'
-/** In the package (OPF) metadata of a book with any English: `<meta property=…>en</meta>`
- *  (EPUB 3) or `<meta name=… content="en"/>` (EPUB 2). */
+/** OPF meta of a book with any English: `<meta property=…>en</meta>` / `<meta name=… content="en"/>`. */
 export const EN_PACKAGE_META = 'tsuzuri:translation'
 
 /** The package document declares English (`EN_PACKAGE_META`). */
@@ -196,21 +196,35 @@ export function selectionIsEnglish(range: Range): boolean {
   return !!englishAncestor(range.commonAncestorContainer)
 }
 
-type Box = { left: number; top: number; right: number; bottom: number }
+/** Text nodes under `root` (inclusive) in document order, skipping furigana. */
+function textNodes(root: Node, out: Text[] = []): Text[] {
+  if (root.nodeType === 3) out.push(root as Text)
+  else if (!isFurigana(root)) for (const c of Array.from(root.childNodes)) textNodes(c, out)
+  return out
+}
 
-/**
- * `rects` (a highlight range's client rects) minus those inside a displayed translation
- * the range crosses, so a highlight spanning units doesn't paint over visible English.
- * Hidden English has no boxes. A range within one text node returns `rects` as is.
- */
-export function rectsOutsideEnglish<R extends Box>(range: Range, rects: ArrayLike<R>): ArrayLike<R> {
-  const root = range.commonAncestorContainer as Element
-  if (root.nodeType !== 1 || englishAncestor(root)) return rects
-  const boxes: Box[] = []
-  for (const el of Array.from(root.getElementsByClassName(EN_CLASS)))
-    if (range.intersectsNode(el)) for (const b of Array.from(el.getClientRects())) boxes.push(b)
-  if (!boxes.length) return rects
-  const inside = (r: Box, b: Box) =>
-    r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1
-  return Array.from(rects).filter((r) => !boxes.some((b) => inside(r, b)))
+/** `range` with its ends snapped onto the first / last non-blank, non-furigana text, or
+ *  `null` if it covers none (an element-boundary end would put a CFI between elements). */
+export function normalizeTextRange(range: Range): Range | null {
+  if (range.collapsed) return null
+  const inside = textNodes(range.commonAncestorContainer).flatMap((t) => {
+    if (!range.intersectsNode(t)) return []
+    const s = t === range.startContainer ? range.startOffset : 0
+    const e = t === range.endContainer ? range.endOffset : t.data.length
+    return t.data.slice(s, e).trim() ? [{ t, s, e }] : []
+  })
+  if (!inside.length) return null
+  const out = range.cloneRange()
+  out.setStart(inside[0].t, inside[0].s)
+  out.setEnd(inside[inside.length - 1].t, inside[inside.length - 1].e)
+  return out
+}
+
+type Rect = { left: number; top: number; width: number; height: number }
+/** A rect measured inside a content iframe → top-window coordinates. */
+export function frameRectToTop(frame: Element | null | undefined, r: Rect) {
+  const fr = frame?.getBoundingClientRect()
+  const left = (fr?.left ?? 0) + r.left
+  const top = (fr?.top ?? 0) + r.top
+  return { left, top, right: left + r.width, bottom: top + r.height, width: r.width, height: r.height }
 }

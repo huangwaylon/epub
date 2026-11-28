@@ -1,18 +1,17 @@
 /**
- * English translation state for the open book (docs/translation.md, reader-engine.md §4a):
- * detection, show-all bookkeeping, and keeping the page across the reflow show / hide all
- * causes. The stylesheet itself is `appearanceCSS`; a single unit's English is read into
- * the dictionary card (`unitEnglish`), never revealed in the page.
+ * English translation state for the open book (docs/translation.md): detection, show-all,
+ * the page kept across its reflow, and the unit English the card shows (`englishFor`).
+ * The stylesheet itself is `appearanceCSS`.
  */
-import { EN_META_SELECTOR, englishAncestor, packageHasEnglish, textBeside } from '../translation'
-import type { CharAt, FoliateView } from './types'
+import { EN_META_SELECTOR, englishAncestor, packageHasEnglish, textBeside, unitEnglish, type TextPoint } from '../translation'
+import type { FoliateView } from './types'
 
 export class EnglishState {
   #view: FoliateView
   #onEnglish: () => void
   /** The book carries English: the package meta, or a loaded section's meta. */
   #has = false
-  /** `settings.showEnglish` as last applied (the settings object is mutated in place). */
+  /** `settings.showEnglish` as last applied. */
   #showAll: boolean
 
   constructor(view: FoliateView, showAll: boolean, onEnglish: () => void) {
@@ -25,14 +24,18 @@ export class EnglishState {
     return this.#has
   }
 
+  /** The English the card shows for `node`'s unit: only while show-all is off. */
+  englishFor(node: Node | null | undefined): Element | null {
+    return this.#has && !this.#showAll ? unitEnglish(node) : null
+  }
+
   #mark(): void {
     if (this.#has) return
     this.#has = true
     this.#onEnglish()
   }
 
-  /** At open: the package metadata declares English, so `has` is known even on an
-   *  untranslated section (e.g. the cover). */
+  /** At open: package metadata, so `has` is known even on an untranslated cover. */
   detect(): void {
     if (packageHasEnglish(this.#view.book?.resources?.opf)) this.#mark()
   }
@@ -42,23 +45,18 @@ export class EnglishState {
     if (doc.querySelector(EN_META_SELECTOR)) this.#mark()
   }
 
-  /**
-   * Before a stylesheet swap: when show-all changes, return the character at the page
-   * centre to keep (else `null`); pass it to `keepPage` after.
-   */
-  setShowAll(on: boolean): CharAt | null {
+  /** Before a stylesheet swap: if show-all changes, the page-centre character to keep
+   *  (else `null`), for `keepPage` after. */
+  setShowAll(on: boolean): TextPoint | null {
     if (on === this.#showAll) return null
     this.#showAll = on
     return this.#pageCentre()
   }
 
-  /**
-   * Keep the page across show / hide all. foliate re-scrolls to its own anchor on the
-   * reflow, but that anchor can be stale, start in now-hidden English, or have its first
-   * rect on the previous page. So anchor on the character sampled at the page centre
-   * before the change — moved to the Japanese before it if it is English now hidden.
-   */
-  keepPage(at: CharAt | null): void {
+  /** Keep the page across show / hide all: foliate's own anchor can be stale, start in now
+   *  hidden English or have its first rect on the previous page. So anchor on the sampled
+   *  page-centre character, moved to the Japanese before it if it is English now hidden. */
+  keepPage(at: TextPoint | null): void {
     if (!at) return
     try {
       let { node, offset } = at
@@ -79,7 +77,7 @@ export class EnglishState {
   }
 
   /** The character under the centre of the view, if it is text. */
-  #pageCentre(): CharAt | null {
+  #pageCentre(): TextPoint | null {
     const doc: Document | undefined = this.#view.renderer?.getContents?.()[0]?.doc
     const fr = (doc?.defaultView?.frameElement as HTMLElement | null | undefined)?.getBoundingClientRect()
     if (!doc || !fr) return null

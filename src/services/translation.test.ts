@@ -9,7 +9,8 @@ import {
   clampOutOfEnglish,
   selectionText,
   packageHasEnglish,
-  rectsOutsideEnglish,
+  normalizeTextRange,
+  frameRectToTop,
 } from './translation'
 
 // xmldom supplies the tree (childNodes, siblings, attributes); the node env lacks the
@@ -256,22 +257,130 @@ describe('packageHasEnglish', () => {
   })
 })
 
-describe('rectsOutsideEnglish', () => {
-  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
-  it('drops the rects inside a displayed translation the range crosses', () => {
-    const doc = parse(JA_EN)
-    const p = doc.getElementsByTagName('p')[0] as any
-    const [en0, en1] = Array.from(doc.getElementsByClassName('tsuzuri-en')) as any[]
-    en0.getClientRects = () => [box(0, 20, 300, 40)]
-    en1.getClientRects = () => [] // hidden
-    const range = { commonAncestorContainer: p, intersectsNode: () => true } as any
-    const ja = box(0, 0, 100, 16)
-    const inEn = box(0, 22, 280, 38)
-    expect(rectsOutsideEnglish(range, [ja, inEn, en0.getClientRects()[0]])).toEqual([ja])
+// A minimal tree and Range (the fields normalizeTextRange reads), compared by child-index path.
+type FakeNode = {
+  nodeType: number
+  localName?: string
+  data?: string
+  childNodes: FakeNode[]
+  parentNode: FakeNode | null
+}
+const el = (localName: string, ...kids: (FakeNode | string)[]): FakeNode => {
+  const n: FakeNode = { nodeType: 1, localName, childNodes: [], parentNode: null }
+  for (const k of kids) {
+    const c = typeof k === 'string' ? { nodeType: 3, data: k, childNodes: [], parentNode: null } : k
+    c.parentNode = n
+    n.childNodes.push(c)
+  }
+  return n
+}
+
+function ancestors(n: FakeNode): FakeNode[] {
+  const out: FakeNode[] = []
+  for (let c: FakeNode | null = n; c; c = c.parentNode) out.unshift(c)
+  return out
+}
+
+class FakeRange {
+  constructor(
+    public startContainer: FakeNode,
+    public startOffset: number,
+    public endContainer: FakeNode,
+    public endOffset: number,
+  ) {}
+  get collapsed() {
+    return this.startContainer === this.endContainer && this.startOffset === this.endOffset
+  }
+  get commonAncestorContainer() {
+    const a = ancestors(this.startContainer)
+    const b = ancestors(this.endContainer)
+    let i = 0
+    while (i < a.length && a[i] === b[i]) i++
+    return a[i - 1]
+  }
+  /** Text node `n` overlaps the range (the only nodes it is asked about). */
+  intersectsNode(n: FakeNode) {
+    const k = (x: FakeNode, o: number) => [...ancestors(x).slice(1).map((c) => c.parentNode!.childNodes.indexOf(c)), x.nodeType === 3 ? o : o - 0.5]
+    const cmp = (a: number[], b: number[]) => {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]
+      return a.length - b.length
+    }
+    return cmp(k(n, n.data!.length), k(this.startContainer, this.startOffset)) > 0 && cmp(k(n, 0), k(this.endContainer, this.endOffset)) < 0
+  }
+  cloneRange() {
+    return new FakeRange(this.startContainer, this.startOffset, this.endContainer, this.endOffset)
+  }
+  setStart(n: FakeNode, o: number) {
+    this.startContainer = n
+    this.startOffset = o
+  }
+  setEnd(n: FakeNode, o: number) {
+    this.endContainer = n
+    this.endOffset = o
+  }
+}
+const range = (sc: FakeNode, so: number, ec: FakeNode, eo: number) =>
+  new FakeRange(sc, so, ec, eo) as unknown as Range
+
+describe('normalizeTextRange', () => {
+  it('moves element boundaries onto the first and last text nodes', () => {
+    // <body><p>前</p><p>本文です</p><p>後</p></body>, range = (body,1)..(body,2)
+    const body = el('body', el('p', '前'), el('p', '本文です'), el('p', '後'))
+    const n = normalizeTextRange(range(body, 1, body, 2))!
+    const t = body.childNodes[1].childNodes[0]
+    expect(n.startContainer).toBe(t)
+    expect(n.startOffset).toBe(0)
+    expect(n.endContainer).toBe(t)
+    expect(n.endOffset).toBe(4)
   })
-  it('returns the rects as is for a range within one text node', () => {
-    const rects = [box(0, 0, 10, 10)]
-    const range = { commonAncestorContainer: textStarting(parse(JA_EN), '今日は') } as any
-    expect(rectsOutsideEnglish(range, rects)).toBe(rects)
+
+  it('never ends inside furigana: 決けっ心 spans 決..心', () => {
+    // <p>は<ruby>決<rt>けっ</rt>心<rt>しん</rt></ruby>した</p>
+    const ruby = el('ruby', '決', el('rt', 'けっ'), '心', el('rt', 'しん'))
+    el('p', 'は', ruby, 'した')
+    const n = normalizeTextRange(range(ruby, 0, ruby, 4))!
+    expect(n.startContainer).toBe(ruby.childNodes[0])
+    expect(n.endContainer).toBe(ruby.childNodes[2])
+    expect(n.endOffset).toBe(1)
+  })
+
+  it('keeps partial text offsets', () => {
+    const p = el('p', 'あいうえお', el('rt', 'x'), 'かきく')
+    const n = normalizeTextRange(range(p.childNodes[0], 3, p.childNodes[2], 2))!
+    expect([n.startOffset, n.endOffset]).toEqual([3, 2])
+  })
+
+  it('a collapsed range → null', () => {
+    const p = el('p', 'あいう')
+    expect(normalizeTextRange(range(p.childNodes[0], 1, p.childNodes[0], 1))).toBeNull()
+  })
+
+  it('a whitespace-only or furigana-only range → null', () => {
+    const body = el('body', el('p', 'a'), '\n  ', el('p', 'b'))
+    expect(normalizeTextRange(range(body, 1, body, 2))).toBeNull()
+    const ruby = el('ruby', '字', el('rt', 'じ'))
+    expect(normalizeTextRange(range(ruby, 1, ruby, 2))).toBeNull()
+  })
+
+  it('trims whitespace-only text nodes at the ends', () => {
+    const body = el('body', '\n', el('p', '本'), '\n')
+    const n = normalizeTextRange(range(body, 0, body, 3))!
+    expect(n.startContainer).toBe(body.childNodes[1].childNodes[0])
+    expect(n.endOffset).toBe(1)
+  })
+})
+
+describe('frameRectToTop', () => {
+  it('offsets by the frame rect', () => {
+    const frame = { getBoundingClientRect: () => ({ left: 100, top: 20 }) } as unknown as Element
+    expect(frameRectToTop(frame, { left: 5, top: 6, width: 10, height: 4 })).toEqual({
+      left: 105,
+      top: 26,
+      right: 115,
+      bottom: 30,
+      width: 10,
+      height: 4,
+    })
+    expect(frameRectToTop(null, { left: 5, top: 6, width: 1, height: 1 }).left).toBe(5)
   })
 })

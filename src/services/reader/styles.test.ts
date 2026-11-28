@@ -12,6 +12,7 @@ const TOKENS: ThemeTokens = {
   fontSerif: 'JpSerif',
   fontUi: 'UiSans',
   fontLatinSerif: 'LatinSerif',
+  unitMark: '#36c',
   theme: 'light',
 }
 const css = (s: Partial<ReaderSettings> = {}, t: Partial<ThemeTokens> = {}) =>
@@ -28,7 +29,7 @@ describe('appearanceCSS', () => {
   it('forces the writing mode only when chosen explicitly', () => {
     expect(css({ writingMode: 'vertical' })).toContain('writing-mode: vertical-rl !important')
     expect(css({ writingMode: 'horizontal' })).toContain('writing-mode: horizontal-tb !important')
-    expect(css({ writingMode: 'auto' })).not.toContain('writing-mode')
+    expect(css({ writingMode: 'auto' })).not.toMatch(/html \{[^}]*writing-mode/)
   })
 
   it('applies font family, scale and line height', () => {
@@ -43,7 +44,7 @@ describe('appearanceCSS', () => {
   })
 
   it('shows English only with show-all', () => {
-    expect(css({ showEnglish: false })).not.toContain('display: block')
+    expect(css({ showEnglish: false })).not.toMatch(/\.tsuzuri-en \{\s*display: block/)
     expect(css({ showEnglish: true })).toMatch(/\.tsuzuri-en \{\s*display: block/)
     expect(css()).toContain('.tsuzuri-en { display: none; }')
   })
@@ -55,6 +56,22 @@ describe('appearanceCSS', () => {
   it('sets English in a Latin face matching the chosen family', () => {
     expect(css({ fontFamily: 'sans', showEnglish: true })).toContain('font-family: UiSans')
     expect(css({ fontFamily: 'serif', showEnglish: true })).toContain('font-family: LatinSerif')
+  })
+
+  it('justifies at zero specificity, so a book’s own centring wins', () => {
+    expect(css()).toContain(':where(html) { text-align: justify; }')
+    expect(css()).not.toMatch(/\bp, li[^{]*\{[^}]*text-align: justify/)
+  })
+
+  it('keeps image-only pages horizontal', () => {
+    expect(css({ writingMode: 'vertical' })).toMatch(/html\[data-tsz-imageonly\][^{]*\{ writing-mode: horizontal-tb !important/)
+  })
+
+  it('marks the translated unit with an underline in --unit-mark (no wash)', () => {
+    const rule = css().match(/::highlight\(tz-unit\) \{[^}]*\}/)?.[0] ?? ''
+    expect(rule).toContain('text-decoration: underline 2px #36c')
+    expect(rule).not.toContain('background')
+    expect(css({}, { unitMark: '' })).toContain('underline 2px #c33')
   })
 })
 

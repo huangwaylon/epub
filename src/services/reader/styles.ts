@@ -17,6 +17,8 @@ export interface ThemeTokens {
   fontSerif: string
   fontUi: string
   fontLatinSerif: string
+  /** Underline of the unit whose English the card shows (`--unit-mark`). */
+  unitMark: string
   /** The resolved palette (`<html data-theme>`), '' if unset. */
   theme: string
 }
@@ -36,6 +38,7 @@ export function readThemeTokens(): ThemeTokens {
     fontSerif: tok('--font-serif'),
     fontUi: tok('--font-ui'),
     fontLatinSerif: tok('--font-latin-serif'),
+    unitMark: tok('--unit-mark'),
     theme: root.dataset.theme ?? '',
   }
 }
@@ -49,7 +52,8 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
   const family = s.fontFamily === 'sans' ? t.fontJpSans : t.fontSerif
   // A transparent iframe root composites over its default (white) canvas, so paint the
   // root with --paper. Key color-scheme off the resolved palette (the setting may be 'auto').
-  const scheme = (t.theme || s.theme) === 'dark' ? 'dark' : 'light'
+  const theme = t.theme || s.theme
+  const scheme = theme === 'dark' ? 'dark' : 'light'
 
   let wm = ''
   if (s.writingMode === 'vertical') wm = 'writing-mode: vertical-rl !important;'
@@ -97,21 +101,25 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
       touch-action: manipulation;
     }
     ${english}
-    p, li, blockquote, dd {
-      line-height: ${s.lineHeight};
-      text-align: justify;
-      -webkit-hyphens: auto;
-      hyphens: auto;
-      hanging-punctuation: allow-end last;
-    }
+    /* Zero specificity: a book's own centring (.align-center wrappers) still wins. */
+    :where(html) { text-align: justify; }
+    body, body :is(p, div, li, dd, blockquote) { line-height: ${s.lineHeight}; }
+    p { -webkit-hyphens: auto; hyphens: auto; hanging-punctuation: allow-end last; }
     [align="left"] { text-align: left; }
     [align="center"] { text-align: center; }
     [align="right"] { text-align: right; }
     a:any-link { color: ${t.accent}; }
     ::selection { background: ${t.accentSoft}; }
-    /* The unit whose English the card shows (CSS Custom Highlight, paint only). */
-    ::highlight(${UNIT_HIGHLIGHT}) { background-color: color-mix(in srgb, ${t.accent} 14%, transparent); }
-    rt { -webkit-user-select: none; user-select: none; }
+    /* The unit whose English the card shows: an underline, never a wash that could read
+       as the selection or a saved (yellow) highlight. */
+    ::highlight(${UNIT_HIGHLIGHT}) { text-decoration: underline 2px ${t.unitMark || t.accent}; text-underline-offset: .25em; }
+    /* A neutral wash, so a looked-up word never reads as a saved (yellow) highlight. */
+    ::highlight(tsz-lookup) { background-color: color-mix(in srgb, ${t.ink} 22%, transparent); }
+    rt { font-size: .5em; line-height: 1; -webkit-user-select: none; user-select: none; }
+    ruby { ruby-overhang: auto; }
+    html[data-tsz-imageonly], html[data-tsz-imageonly] body { writing-mode: horizontal-tb !important; }
+    html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto; }
+    ${theme === 'sepia' ? 'img, svg image { mix-blend-mode: multiply; }' : theme === 'dark' ? 'img { filter: brightness(.7); }' : ''}
     pre { white-space: pre-wrap !important; }
   `
 }
