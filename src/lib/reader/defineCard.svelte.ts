@@ -75,7 +75,8 @@ export class DefineSession {
   }
   /** The e2e view (`__tsuzuri.dictState`). */
   get state() {
-    return { open: this.open, result: this.result && { entries: this.result.entries }, needsDownload: this.needsDownload, translationOpen: this.translationOpen }
+    const { open, needsDownload, translation, translationOpen } = this
+    return { open, result: this.result && { entries: this.result.entries }, needsDownload, translation, translationOpen }
   }
 
   /** A tap on Japanese text; `cfi` is an enclosing highlight, kept so a miss (萌香) stays removable. */

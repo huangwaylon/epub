@@ -1,211 +1,159 @@
 <script lang="ts">
-  import type { LookupResult } from '../../services/jp/lookupTypes'
-  import { dictPhase } from '../../services/jp/dictdb'
-  import { dict } from '../../stores/dict.svelte'
-  import { placeNearWord, roomNearWord, type AnchorRect } from '../util/anchoredPosition'
+  import type { Sense } from '../../services/jp/lookupTypes'
+  import { placeNearWord, roomNearWord } from '../util/anchoredPosition'
   import { viewportSize } from '../../services/viewport'
+  import { pitchKind, pitchLabel } from '../util/pitch'
+  import type { DefineSession } from './defineCard.svelte'
   import Icon from '../components/Icon.svelte'
+  import DictProgress from '../components/DictProgress.svelte'
 
-  let {
-    open = false,
-    anchor = null,
-    vertical = false,
-    loading = false,
-    needsDownload = false,
-    result = null,
-    highlighted = false,
-    translation = '',
-    translationOpen = false,
-    onclose,
-    ondownload,
-    ontogglehighlight,
-    ontoggletranslation,
-  }: {
-    open?: boolean
-    /** The tapped glyph / matched word, in top-window coords. The card never covers it. */
-    anchor?: AnchorRect | null
-    /** Vertical (縦書き) text: place beside the column rather than above/below the line. */
-    vertical?: boolean
-    /** A lookup is in flight. With a previous `result` still set (a re-targeted card),
-     *  that result stays visible, dimmed, rather than blanking to a spinner. */
-    loading?: boolean
-    needsDownload?: boolean
-    result?: LookupResult | null
-    /** Whether the looked-up word is currently highlighted (drives the footer toggle). */
-    highlighted?: boolean
-    /** The tapped unit's English ('' = none), shown in the card — the page never reflows. */
-    translation?: string
-    translationOpen?: boolean
-    /** Close request (X). The reader owns closing — it also releases the define context. */
-    onclose?: () => void
-    ondownload?: () => void
-    ontogglehighlight?: () => void
-    ontoggletranslation?: () => void
-  } = $props()
+  type Props = { session: DefineSession; onsave: () => void; onremove: () => void; ondownload?: () => void }
+  let { session, onsave, onremove, ondownload }: Props = $props()
 
   let card = $state<HTMLDivElement>()
+  let body = $state<HTMLDivElement>()
 
-  // Focus the card on open and restore focus on close. Gated on a real closed→open edge:
-  // the effect re-runs when `bind:this` sets `card`, which must not re-capture the popup
-  // as the restore target. No aria-modal: there is no inert backdrop.
-  let restoreFocus: HTMLElement | null = null
-  let wasOpen = false
+  // Tab asks for focus (never on touch: iOS would scroll); on the scroller, so keys scroll it.
   $effect(() => {
-    if (open && !wasOpen) restoreFocus = (document.activeElement as HTMLElement) ?? null
-    if (open) card?.focus({ preventScroll: true })
-    else if (wasOpen && restoreFocus) {
-      restoreFocus.focus?.()
-      restoreFocus = null
-    }
-    wasOpen = open
+    if (!session.focus || !body) return
+    body.focus({ preventScroll: true })
+    session.focus = false
   })
 
-  // Show loading UI only after 150 ms; most lookups finish sooner and would just flicker.
+  const loading = $derived(session.outcome === 'loading' && !session.needsDownload)
+  // The skeleton shows only after 150 ms; most lookups land sooner and would flicker.
   let slow = $state(false)
   $effect(() => {
-    if (!open || !loading) {
-      slow = false
-      return
-    }
+    void session.key // re-armed per card: not inherited from a lookup that ran while closed
+    slow = false
+    if (!loading || !session.open) return
     const t = setTimeout(() => (slow = true), 150)
     return () => clearTimeout(t)
   })
 
-  const showActions = $derived(!loading && !needsDownload && !!result?.entries.length)
-  // Never re-offer Download while one is running, retrying, or preparing.
-  const phase = $derived(dictPhase())
-  // jpdict-idb reports the words 'ok' early in the download: until it finishes, an empty
-  // answer is "still downloading", not "no match".
-  const downloading = $derived(needsDownload || ((phase === 'downloading' || phase === 'retrying') && !loading && !result?.entries.length))
+  const result = $derived(session.result)
+  const first = $derived(result?.entries[0])
+  const record = $derived(session.record)
+  // A record of another headword (a tap on 見上げていた's い → いる) is just "a highlight".
+  const savedWord = $derived(!!record?.headword && record.headword === first?.headword)
+  // A highlight is removable even when nothing matches (、 or a name inside it).
+  const canSave = $derived(!session.needsDownload && !!(record || (first && session.cfi)))
 
-  // Place against the word whenever the anchor or content (hence size) changes — in the
-  // same flush, before paint, so there is never a frame at 0,0. Once open, the card keeps
-  // the side of the word it opened on (`side`), so expanding the Translation never makes it
-  // jump across the word.
-  let pos = $state<{ left: number; top: number } | null>(null)
-  let side: 'before' | 'after' | undefined
-  $effect(() => {
-    if (!open) {
-      pos = null
-      side = undefined
-      return
-    }
-    if (!card || !anchor) return
-    const a = anchor
-    const v = vertical
-    void loading
-    void slow
-    void needsDownload
-    void downloading
+  /** Collapsed: entry 0 with up to this many senses, then a "More meanings" button. */
+  const COLLAPSED_SENSES = 5
+  let expanded = $state(false)
+  $effect.pre(() => {
     void result
-    void showActions
-    void translation
-    void translationOpen
-    void phase
-    const opts = { gap: 16, margin: 12, prefer: side }
-    // Cap the height to the room on the card's side of the word (it scrolls inside), so it
-    // never covers the word or jumps across it as it grows. A side with too little room
-    // left (a short card opened in a narrow gap) gives way to the larger one.
-    const vh = viewportSize().h
-    const cap = Math.max(0.46 * vh, Math.min(320, vh - 24))
-    let room = roomNearWord(a, card.offsetWidth, v, opts)
-    if (room < 140 && side) {
-      side = undefined
-      opts.prefer = undefined
-      room = roomNearWord(a, card.offsetWidth, v, opts)
+    expanded = false
+  })
+  const hiddenSenses = $derived(first ? Math.max(0, first.senses.length - COLLAPSED_SENSES) : 0)
+  const moreEntries = $derived(result ? result.entries.length - 1 : 0)
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const moreLabel = $derived(
+    [hiddenSenses && `+${count(hiddenSenses, 'sense', 'senses')}`, moreEntries && count(moreEntries, 'more entry', 'more entries')].filter(Boolean).join(' · '),
+  )
+
+  /** POS only when it changes from the previous sense of the same entry. */
+  const posShown = (senses: Sense[], i: number) => senses[i].pos.length > 0 && (i === 0 || senses[i].pos.join() !== senses[i - 1].pos.join())
+
+  // Place against the word on anchor changes and card resizes, before paint (hidden until
+  // placed). Horizontal text opens below the word, 縦書き beside the column (left, right, then
+  // above/below); the card keeps that side and its height is capped to the room there (it
+  // scrolls inside), so it never covers the word or jumps across it as it grows.
+  let pos = $state<{ left: number; top: number } | null>(null)
+  let size = $state({ w: 0, h: 0 })
+  let side: 'before' | 'after' | undefined
+  let placedKey = -1
+  $effect(() => {
+    if (!session.open || !card) return void (pos = null)
+    const ro = new ResizeObserver(() => (size = { w: card!.offsetWidth, h: card!.offsetHeight }))
+    ro.observe(card)
+    return () => ro.disconnect()
+  })
+  $effect(() => {
+    const a = session.anchor
+    if (!session.open || !card || !a || !size.h) return
+    const v = session.vertical
+    const fresh = placedKey !== session.key
+    if (fresh) side = undefined
+    const opts = { gap: 16, margin: 12, prefer: side ?? (v ? undefined : ('after' as const)) }
+    let room = roomNearWord(a, size.w, v, opts)
+    // A side with too little room left (a short card opened in a narrow gap) gives way.
+    if (room < 140 && opts.prefer) {
+      side = opts.prefer = undefined
+      room = roomNearWord(a, size.w, v, opts)
     }
+    const cap = Math.max(0.46 * viewportSize().h, Math.min(320, viewportSize().h - 24))
     card.style.maxHeight = `${Math.round(Math.max(120, Math.min(cap, room)))}px`
     const p = placeNearWord(a, card.offsetWidth, card.offsetHeight, v, opts)
-    // Right of the column, or below the word (also 縦書き on a phone, where neither side
-    // of the column fits) = 'after'.
-    side ??= v && p.left >= a.right ? 'after' : v && p.left + card.offsetWidth <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
+    side ??= v && p.left >= a.right ? 'after' : v && p.left + size.w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
     pos = p
+    placedKey = session.key
+    if (fresh) session.placed(room)
   })
 </script>
 
-{#if open}
+{#if session.open}
   <div
     bind:this={card}
     class="popup"
-    style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{pos ? '' : ' visibility:hidden'}"
-    role="dialog"
-    aria-label="Dictionary"
-    tabindex="-1"
+    style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{pos ? '' : ' opacity:0; pointer-events:none'}"
+    role="region"
+    aria-label={first?.headword ?? 'Dictionary'}
   >
-    <button class="icon-btn close" aria-label="Close" onclick={() => onclose?.()}>
-      <Icon name="x" size="sm" />
-    </button>
-    <div class="body" class:stale={loading && !!result} aria-busy={loading}>
-      {#if downloading}
-        <div class="download">
-          {#if phase === 'downloading'}
-            <p class="dl-title">Downloading dictionary…</p>
-            <div class="track"><div class="fill" style="width:{Math.round(dict.progress * 100)}%"></div></div>
-            <p class="dl-sub num">{Math.round(dict.progress * 100)}%</p>
-          {:else if phase === 'retrying'}
-            <p class="dl-title">Waiting to resume the download…</p>
-            {#if dict.error}<p class="dl-sub">{dict.error}</p>{/if}
-          {:else if phase === 'preparing' || phase === 'ready' || phase === 'checking'}
-            <!-- Installed (or still being checked): never re-offer the download. -->
-            <p class="dl-title">Preparing the dictionary…</p>
-            <div class="progress-indeterminate prep" role="progressbar" aria-label="Preparing the dictionary"></div>
-            <p class="dl-sub">Getting word lookup ready — this only happens once.</p>
-          {:else if phase === 'unavailable'}
-            <p class="dl-title">Dictionary unavailable</p>
-            <p class="dl-sub">This device’s storage couldn’t be opened. Try again after restarting the app.</p>
-          {:else if translation}
-            <!-- Compact: the translation below is what this tap can already give. -->
-            <p class="dl-sub">Download the dictionary to look up words.</p>
-            <button class="btn btn-tinted dl-btn compact" onclick={ondownload}>Download dictionary</button>
-            <p class="dl-foot">One-time download · works offline</p>
-            {#if dict.error}<p class="err">{dict.error}</p>{/if}
-          {:else}
-            <p class="dl-title">Dictionary not installed</p>
-            <p class="dl-sub">Look up any word in the book with the Japanese–English dictionary.</p>
-            <button class="btn btn-primary dl-btn" onclick={ondownload}>Download dictionary</button>
-            <p class="dl-foot">One-time download · works offline</p>
-            {#if dict.error}<p class="err">{dict.error}</p>{/if}
-          {/if}
-        </div>
-      {:else if result}
-        <div class="entries">
-          {#each result.entries as entry, i (entry.id ?? entry.headword + entry.reading + ':' + i)}
-            <div class="entry">
-              <!-- Per entry: one result can mix した → する "past" with the noun 下. -->
-              {#if entry.reasons?.length}
-                <div class="reasons">
-                  {#each entry.reasons as r}<span class="chip">{r}</span>{/each}
-                </div>
-              {/if}
-              <div class="head">
-                <span class="word" lang="ja">{entry.headword}</span>
-                {#if !entry.kanaOnly && entry.reading}
-                  <span class="reading" lang="ja">{entry.reading}</span>
-                {/if}
-                {#if entry.pitch !== undefined}
-                  <span class="pitch" title="Pitch accent (downstep position)" aria-label="pitch accent {entry.pitch}">
-                    <span class="pitch-tag" aria-hidden="true">アクセント</span>{entry.pitch}
-                  </span>
-                {/if}
-              </div>
-              <ol class="senses">
-                {#each entry.senses as sense}
-                  <li>
-                    {#if sense.pos.length}<span class="pos">{sense.pos.join(', ')}</span>{/if}
-                    {#if sense.misc?.length}<span class="pos">{sense.misc.join(', ')}</span>{/if}
-                    <span class="gloss">{sense.glosses.join('; ')}</span>
-                  </li>
-                {/each}
-              </ol>
-            </div>
-          {/each}
-        </div>
+    <p class="vh" aria-live="polite">
+      {first ? [first.headword, first.kanaOnly ? '' : first.reading, first.senses[0]?.glosses.join('; ')].filter(Boolean).join(', ') : ''}
+    </p>
+    <div bind:this={body} class="body" aria-busy={loading} tabindex="-1">
+      {#if session.needsDownload}
+        <div class="download"><DictProgress compact {ondownload} /></div>
       {:else if loading}
         <div class="skel" role="status" aria-label="Looking up" class:show={slow}>
           <div class="skeleton sk-head"></div>
           <div class="skeleton sk-line"></div>
           <div class="skeleton sk-line short"></div>
         </div>
+      {:else if session.outcome !== 'loading' && session.outcome.kind === 'unavailable'}
+        <div class="none">
+          <span>Couldn’t look this up.</span>
+          <button class="text-btn" onclick={() => session.retry()}>Try again</button>
+        </div>
+      {:else if result && first}
+        <div class="entry" role="group" aria-labelledby="dict-head-0">
+          {#if first.reasons?.length}
+            <div class="reasons">
+              {#each first.reasons as r}<span class="chip">{r}</span>{/each}
+            </div>
+          {/if}
+          <div class="head">
+            <h3 class="word" id="dict-head-0" lang="ja">{first.headword}</h3>
+            {#if !first.kanaOnly && first.reading}<span class="reading" lang="ja">{first.reading}</span>{/if}
+            {#if first.pitch !== undefined}
+              <span class="chip pitch" lang="ja" aria-label={pitchLabel(first.pitch)}>{pitchKind(first.reading, first.pitch)} {first.pitch}</span>
+            {/if}
+          </div>
+          <ol class="senses">
+            {#each expanded ? first.senses : first.senses.slice(0, COLLAPSED_SENSES) as sense, i}
+              <li>
+                {#if posShown(first.senses, i)}<span class="pos">{sense.pos.join(', ')}</span>{/if}
+                {#if sense.misc?.length}<span class="pos">{sense.misc.join(', ')}</span>{/if}
+                <span class="gloss">{sense.glosses.join('; ')}</span>
+              </li>
+            {/each}
+          </ol>
+        </div>
+        {#if expanded}
+          {#each result.entries.slice(1) as entry, i (entry.id ?? entry.headword + entry.reading + ':' + i)}
+            <div class="row" role="group" aria-label={entry.headword}>
+              <h3 class="row-word" lang="ja">{entry.headword}</h3>
+              {#if !entry.kanaOnly && entry.reading}<span class="row-reading" lang="ja">{entry.reading}</span>{/if}
+              {#if entry.reasons?.length}<span class="row-reason">{entry.reasons.join(', ')}</span>{/if}
+              <span class="row-gloss">{entry.senses[0]?.glosses.join('; ')}</span>
+            </div>
+          {/each}
+        {:else if moreLabel}
+          <button class="text-btn more" onclick={() => (expanded = true)}>More meanings ({moreLabel})</button>
+        {/if}
       {:else}
         <div class="none">
           <Icon name="search" size="sm" />
@@ -213,29 +161,30 @@
         </div>
       {/if}
     </div>
-    {#if loading && result && slow}
-      <div class="spin-over" aria-hidden="true"><div class="spinner" style="--spinner-size:20px"></div></div>
+    <!-- The tapped unit's English: selectable, never looks anything up. Without a dictionary
+         it leads visually (order: -1) while Tab still reaches the Download button first. -->
+    {#if session.translation && session.translationOpen}
+      <p class="tr-text" class:first={session.needsDownload} id="tz-translation" lang="en">{session.translation}</p>
     {/if}
-    {#if translation}
-      <section class="translation" class:open={translationOpen} class:first={downloading}>
-        <button class="tr-toggle" aria-expanded={translationOpen} aria-controls="tz-translation" onclick={ontoggletranslation}>
-          <Icon name="languages" size="sm" />
-          <span class="tr-label">{translationOpen ? 'Translation' : 'Show translation'}</span>
-          <span class="chev" aria-hidden="true"><Icon name="chevron-down" size="sm" /></span>
-        </button>
-        {#if translationOpen}
-          <p class="tr-text" id="tz-translation" lang="en">{translation}</p>
+    {#if session.translation || canSave}
+      <div class="strip">
+        {#if session.translation}
+          <button class="text-btn tr-toggle" aria-expanded={session.translationOpen} aria-controls="tz-translation" onclick={() => session.toggleTranslation()}>
+            <Icon name="languages" size="sm" />Translation<span class="chev" aria-hidden="true"><Icon name="chevron-down" size="sm" /></span>
+          </button>
         {/if}
-      </section>
-    {/if}
-    {#if showActions}
-      <div class="actions">
-        <button class="hl-toggle" class:on={highlighted} onclick={ontogglehighlight}>
-          <span class="hl-swatch" class:filled={highlighted}></span>
-          {highlighted ? 'Remove highlight' : 'Highlight'}
-        </button>
+        {#if canSave}
+          <button class="text-btn save" class:on={!!record} onclick={record ? onremove : onsave}>
+            <span class="hl-swatch" class:filled={!!record} aria-hidden="true"></span>
+            {savedWord ? 'Saved · Remove' : record ? 'Remove highlight' : 'Save word'}
+          </button>
+        {/if}
       </div>
     {/if}
+    <!-- Last in tab order: Tab goes card → translation → strip → Close. -->
+    <button class="icon-btn close" aria-label="Close" onclick={() => session.close()}>
+      <Icon name="x" size="sm" />
+    </button>
   </div>
 {/if}
 
@@ -251,7 +200,6 @@
     background: var(--paper-raised);
     border-radius: var(--r-lg);
     box-shadow: var(--glass-edge), var(--shadow-3);
-    outline: none;
     animation: pop var(--dur-fast) var(--ease-out);
   }
   /* A phone: full width with equal 12px gaps (placeNearWord clamps with the same margin). */
@@ -278,6 +226,16 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     padding: var(--sp-3) var(--sp-4);
+    outline: none;
+  }
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   /* 44pt × in the corner; the first line of every state leaves room for it, so a long
      headword never runs underneath. */
@@ -288,23 +246,12 @@
     z-index: 1;
     color: var(--ink-faint);
   }
-  .entry:first-child > :first-child,
+  .entry > :first-child,
   .none,
-  .skel {
+  .skel,
+  .download,
+  .tr-text.first {
     padding-inline-end: var(--sp-8);
-  }
-
-  /* A re-targeted card: the previous word stays readable, dimmed, while the next loads. */
-  .body.stale {
-    opacity: 0.45;
-    transition: opacity var(--dur-fast) var(--ease-out);
-  }
-  .spin-over {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    pointer-events: none;
   }
 
   .skel {
@@ -343,16 +290,13 @@
     padding: 2px var(--sp-2);
     border-radius: var(--r-full);
   }
+  .pitch {
+    font-weight: 500;
+    color: var(--ink-soft);
+    background: var(--control-track);
+  }
   .entry {
-    padding: var(--sp-3) 0;
-    border-top: 1px solid var(--line);
-  }
-  .entry:first-child {
-    border-top: 0;
-    padding-top: var(--sp-1);
-  }
-  .entry:last-child {
-    padding-bottom: var(--sp-1);
+    padding: var(--sp-1) 0;
   }
   .head {
     display: flex;
@@ -361,30 +305,16 @@
     flex-wrap: wrap;
   }
   .word {
+    margin: 0;
     font-family: var(--font-serif);
     font-size: var(--fs-headword);
     font-weight: 600;
     line-height: 1.25;
   }
-  .reading {
+  .reading,
+  .row-reading {
     font-size: var(--fs-body);
     color: var(--accent);
-  }
-  .pitch {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    font-size: var(--fs-caption);
-    color: var(--ink-soft);
-    font-variant-numeric: tabular-nums;
-  }
-  .pitch-tag {
-    font-size: var(--fs-caption);
-    font-weight: 600;
-    color: var(--ink-faint);
-    background: var(--control-track);
-    padding: 0 var(--sp-2);
-    border-radius: var(--r-full);
   }
   .senses {
     margin: var(--sp-2) 0 0;
@@ -418,66 +348,48 @@
     font-size: var(--fs-body);
   }
 
-  /* The tapped unit's English: horizontal in every writing mode, scrolling on its own so
-     the definition above stays in view. Selectable; never looks anything up. */
-  /* Shares the card's height with the definition: each scrolls on its own. */
-  .translation {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow: hidden;
+  /* Expanded: the other entries as compact one-line rows. */
+  .row {
     display: flex;
-    flex-direction: column;
+    align-items: baseline;
+    gap: var(--sp-2);
+    min-width: 0;
+    padding: var(--sp-2) 0;
     border-top: 1px solid var(--line);
+    font-size: var(--fs-footnote);
+    white-space: nowrap;
   }
-  /* No dictionary yet: the translation leads (clear of the corner ×). */
-  .translation.first {
-    order: -1;
-    border-top: 0;
-    border-bottom: 1px solid var(--line);
-    padding-inline-end: var(--sp-8);
-  }
-  .tr-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    min-height: var(--control-h);
-    padding: 0 var(--sp-4);
+  .row-word {
+    margin: 0;
+    font-family: var(--font-serif);
     font-size: var(--fs-body);
     font-weight: 600;
-    color: var(--accent);
-    text-align: start;
   }
-  .tr-toggle:active {
-    background: var(--control-track);
-  }
-  /* Header + about two lines before it gives way to the definition. */
-  .translation.open {
-    min-height: 100px;
-  }
-  .translation.open .tr-toggle {
-    min-height: 36px;
-    font-size: var(--fs-footnote);
+  .row-reason {
     color: var(--ink-faint);
+    font-style: italic;
   }
-  .tr-label {
-    flex: 1;
+  .row-gloss {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-soft);
   }
-  .chev {
-    display: flex;
-    color: var(--ink-faint);
-    transition: transform var(--dur-fast) var(--ease-out);
+  .more {
+    margin-inline-start: calc(-1 * var(--sp-2));
   }
-  .translation.open .chev {
-    transform: rotate(180deg);
-  }
+
+  /* Horizontal in every writing mode (the card is outside the book); scrolls on its own so
+     the definition above stays in view. */
   .tr-text {
+    flex: 0 1 auto;
     min-height: 2.9em;
-    margin: 0;
-    padding: 0 var(--sp-4) var(--sp-3);
     max-height: min(10.5em, 24dvh);
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
     overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+    border-top: 1px solid var(--line);
     font-family: var(--font-latin-serif);
     font-size: 16px;
     line-height: 1.45;
@@ -485,108 +397,40 @@
     -webkit-user-select: text;
     user-select: text;
   }
+  .tr-text.first {
+    order: -1;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+  }
 
-  /* Sticky footer action: toggle the word's yellow vocab highlight. */
-  .actions {
+  /* One 44pt action strip: the Translation disclosure leading, the save action trailing. */
+  .strip {
     flex: none;
     display: flex;
-    gap: var(--sp-1);
-    padding: var(--sp-1) var(--sp-2);
-    border-top: 1px solid var(--line);
-  }
-  .actions > * {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .hl-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    width: 100%;
-    min-height: var(--control-h);
-    padding: 0 var(--sp-2);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .hl-toggle.on {
-    color: var(--ink-soft);
-  }
-  .hl-toggle:active {
-    background: var(--control-track);
-  }
-  .hl-swatch {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
-    border-radius: var(--r-xs);
-    border: 1.5px solid var(--line-strong);
-    transition:
-      transform var(--dur-fast) var(--ease-out),
-      background var(--dur-fast) var(--ease-out);
-  }
-  .hl-swatch.filled {
-    background: #ffd54a;
-    border-color: color-mix(in srgb, #ffd54a 65%, var(--ink));
-  }
-  .hl-toggle:active .hl-swatch {
-    transform: scale(0.85);
-  }
-
-  .download {
-    display: flex;
-    flex-direction: column;
     align-items: center;
     gap: var(--sp-2);
-    padding: var(--sp-1) var(--sp-5);
-    text-align: center;
+    padding: 0 var(--sp-2);
+    border-top: 1px solid var(--line);
   }
-  .dl-title {
-    margin: 0;
-    font-weight: 650;
-    font-size: var(--fs-callout);
+  .strip .text-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+    white-space: nowrap;
   }
-  .dl-sub {
-    margin: 0;
-    font-size: var(--fs-footnote);
-    line-height: 1.45;
-    color: var(--ink-soft);
-  }
-  .dl-foot {
-    margin: 0;
-    font-size: var(--fs-caption);
+  .chev {
+    display: flex;
     color: var(--ink-faint);
+    transition: transform var(--dur-fast) var(--ease-out);
   }
-  .dl-btn {
-    align-self: stretch;
-    margin-top: var(--sp-2);
+  .tr-toggle[aria-expanded='true'] .chev {
+    transform: rotate(180deg);
   }
-  .dl-btn.compact {
-    margin-top: 0;
-    min-height: 36px;
+  .save {
+    margin-inline-start: auto;
   }
-  .num {
-    font-variant-numeric: tabular-nums;
-  }
-  .prep {
-    margin: var(--sp-2) 0;
-  }
-  .track {
-    align-self: stretch;
-    height: 4px;
-    margin-top: var(--sp-1);
-    border-radius: var(--r-full);
-    background: var(--line-strong);
-    overflow: hidden;
-  }
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--dur-base) var(--ease-out);
-  }
-  .err {
-    color: var(--danger);
-    font-size: var(--fs-caption);
-    margin: 0;
+  .save.on {
+    color: var(--ink-soft);
   }
 </style>

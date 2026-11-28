@@ -1,22 +1,26 @@
 <script lang="ts">
-  import { HIGHLIGHT_HEX } from '../../services/types'
-  import { placeAnchored } from '../util/anchoredPosition'
+  import { placeNearWord } from '../util/anchoredPosition'
   import Icon from '../components/Icon.svelte'
 
   let {
     open = false,
     rect = { left: 0, top: 0, width: 0, height: 0 },
+    vertical = false,
     canHighlight = true,
     onHighlight,
     onCopy,
   }: {
     open?: boolean
     rect?: { left: number; top: number; width: number; height: number }
+    /** 縦書き: sit beside the selected columns, not over them. */
+    vertical?: boolean
     /** False for a selection wholly inside English (nothing to anchor a highlight to). */
     canHighlight?: boolean
     onHighlight?: () => void
     onCopy?: () => void
   } = $props()
+
+  const coarse = matchMedia('(pointer: coarse)').matches // touch: below, under iOS's edit menu (unverified)
 
   let bar = $state<HTMLDivElement>()
   // Placed in the mounting flush (before paint), so it never shows a frame at 0,0.
@@ -28,15 +32,16 @@
     }
     if (!bar) return
     const r = rect
-    pos = placeAnchored(r.left + r.width / 2, r.top, r.top + r.height, bar.offsetWidth, bar.offsetHeight)
+    const anchor = { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height }
+    pos = placeNearWord(anchor, bar.offsetWidth, bar.offsetHeight, vertical, { gap: 12, prefer: coarse && !vertical ? 'after' : undefined })
   })
 </script>
 
 {#if open}
-  <div bind:this={bar} class="toolbar glass" style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{pos ? '' : ' visibility:hidden'}" role="toolbar">
+  <div bind:this={bar} class="toolbar" style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{pos ? '' : ' visibility:hidden'}" role="toolbar" aria-label="Selection actions">
     {#if canHighlight}
       <button class="act" onclick={onHighlight}>
-        <span class="swatch" style="--c:{HIGHLIGHT_HEX}"></span>
+        <span class="hl-swatch filled"></span>
         Highlight
       </button>
       <span class="sep"></span>
@@ -48,13 +53,14 @@
 <style>
   .toolbar {
     position: fixed;
-    z-index: var(--z-toolbar);
+    z-index: var(--z-popup);
     display: flex;
     align-items: center;
     gap: 2px;
     padding: 2px;
     border-radius: var(--r-full);
-    background: var(--glass-bg-strong);
+    background: var(--paper-raised);
+    box-shadow: var(--glass-edge), var(--shadow-2);
     animation: t-pop var(--dur-fast) var(--ease-out);
   }
   .act {
@@ -70,13 +76,6 @@
   }
   .act:active {
     background: var(--control-track);
-  }
-  .swatch {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
-    border-radius: var(--r-xs);
-    background: var(--c);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16);
   }
   .sep {
     width: 1px;
