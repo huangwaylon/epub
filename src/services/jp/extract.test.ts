@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { extractTextAt, rangeForSpan, type CharPosition } from './extract'
+import { extractTextAt, rangeForSpan, rubyReadings, type CharPosition } from './extract'
 
 /*
  * extract.ts is the only part of the JP pipeline that touches the DOM, so we run it
@@ -272,6 +272,18 @@ describe('extractTextAt', () => {
     expect(res!.text[res!.tapOffset]).toBe('決')
   })
 
+  it('ignores a blank tap whose caret seed snapped into a distant <rt>', () => {
+    // Chromium seeds a tap on a short page's empty paper in the last <rt> (眠る's ねむ).
+    const p = el('P')
+    const ruby = el('RUBY', p)
+    const rt = el('RT', ruby)
+    const base = columnNode('眠', ruby, 0, 0)
+    const reading = columnNode('ねむ', rt, 16, 0)
+    const style: FakeStyle = { writingMode: 'vertical-rl', fontSize: '16px', lineHeight: '30px' }
+    const doc = makeDoc([base, reading], () => ({ node: reading, offset: 2 }), style)
+    expect(extractTextAt(doc, -200, 300)).toBeNull()
+  })
+
   it('returns null when caretRangeFromPoint finds nothing', () => {
     const p = el('P')
     const a = textNode('猫', p, 0)
@@ -298,6 +310,24 @@ describe('extractTextAt', () => {
     expect(res).not.toBeNull()
     expect(res!.text).toBe('猫') // A is a boundary; す is on the far side of it
     expect(res!.tapOffset).toBe(0)
+  })
+
+  it('slides a tap on an opening bracket onto the glyph after it', () => {
+    const p = el('P')
+    const a = textNode('「猫だ」', p, 0)
+    const [x, y] = center(a, 0) // tap 「
+    const doc = makeDoc([a], () => ({ node: a, offset: 0 }))
+    const res = extractTextAt(doc, x, y)
+    expect(res!.text).toBe('猫だ')
+    expect(res!.tapOffset).toBe(0)
+    expect(res!.positions[0].offset).toBe(1)
+  })
+
+  it('still ignores a closing bracket and a lone opening one', () => {
+    const p = el('P')
+    const a = textNode('猫」「', p, 0)
+    expect(extractTextAt(makeDoc([a], () => ({ node: a, offset: 1 })), ...center(a, 1))).toBeNull()
+    expect(extractTextAt(makeDoc([a], () => ({ node: a, offset: 2 })), ...center(a, 2))).toBeNull()
   })
 
   it('treats ー (long vowel) and 々 (iteration mark) as word chars', () => {
@@ -492,5 +522,35 @@ describe('rangeForSpan', () => {
       getClientRects: () => [],
     })
     expect(rangeForSpan(doc, pos, 0, pos.length)).toBeNull()
+  })
+})
+
+describe('rubyReadings', () => {
+  /** Siblings linked in order, each with a nodeName (and textContent for rt/rp). */
+  function siblings(parentTag: string, ...kids: [string, string][]): any[] {
+    const parent = { tagName: parentTag }
+    const nodes: any[] = kids.map(([nodeName, textContent]) => ({ nodeName, textContent, parentElement: parent }))
+    nodes.forEach((n, i) => (n.nextSibling = nodes[i + 1] ?? null))
+    return nodes
+  }
+  const chars = (node: any, n: number): CharPosition[] => Array.from({ length: n }, (_, offset) => ({ node, offset }))
+
+  it('pairs each base with its <rt>, skipping <rp>; a group base is one span', () => {
+    const [sora, , rt1] = siblings('RUBY', ['#text', '空'], ['RP', '('], ['RT', 'そら'], ['RP', ')'])
+    const [risa, rt2] = siblings('RUBY', ['#text', '理沙'], ['RT', 'りさ'])
+    const [plain] = siblings('P', ['#text', 'は'])
+    const pos = [...chars(plain, 1), ...chars(sora, 1), ...chars(risa, 2)]
+    expect(rubyReadings(pos)).toEqual([
+      { start: 1, end: 2, rt: rt1.textContent },
+      { start: 2, end: 4, rt: rt2.textContent },
+    ])
+  })
+
+  it('tolerates <rb>', () => {
+    const [rb, rt] = siblings('RUBY', ['RB', ''], ['RT', 'つき'])
+    const base = { nodeName: '#text', parentElement: { tagName: 'rb' }, nextSibling: null }
+    base.parentElement = rb
+    rb.tagName = 'rb'
+    expect(rubyReadings(chars(base, 1))).toEqual([{ start: 0, end: 1, rt: rt.textContent }])
   })
 })

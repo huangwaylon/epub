@@ -1,20 +1,13 @@
-/**
- * The text to look up at a tap point: the glyph under the point (resolved geometrically —
- * the caret APIs are only a seed) and the contiguous Japanese run around it, furigana
- * excluded. Inserted English (`.tsuzuri-en`, docs/translation.md) is never read and bounds
- * the run.
- */
-
+/** The glyph under a tap (resolved geometrically: the caret is only a seed) and the Japanese
+ *  run around it, furigana excluded. Inserted English (`.tsuzuri-en`) is never read and
+ *  bounds the run. */
+import type { RubySpan } from './lookupTypes'
 import { englishAncestor, isEnglish } from '../translation'
 
 export interface Extracted {
-  /** Japanese run around the tap (rt/rp excluded; bounded by non-word chars, block / <br>
-   *  breaks and `MAX_BEFORE`/`MAX_AFTER`). */
   text: string
-  /** Index within `text` of the tapped character. */
   tapOffset: number
-  /** DOM location of each `text[i]`. The run can straddle text nodes (ruby splits a
-   *  compound's base), so this map is the only safe bridge back to a Range. */
+  /** DOM location of each `text[i]`: the only safe bridge back to a Range across ruby. */
   positions: CharPosition[]
 }
 
@@ -23,18 +16,15 @@ export interface CharPosition {
   offset: number
 }
 
-/** Word-chars gathered before / after the tap. */
 const MAX_BEFORE = 12
 const MAX_AFTER = 16
 
-/** Characters that can be part of a Japanese word; anything else bounds the run. Kana
- *  except ・ (U+30FB, it separates words: ジョン・スミス); 々〆〇; CJK Ext-A + Unified;
- *  CJK Compatibility. Keep the escapes: U+F900 looks identical to U+8C48, and a retyped
- *  range would swallow the surrogates. Astral CJK (Ext-B+) is out of scope. */
+/** Kana but ・ (ジョン・スミス), 々〆〇, CJK Ext-A + Unified + Compatibility. Keep the escapes:
+ *  U+F900 looks identical to U+8C48. */
 const WORD_CHAR = /[\u3040-\u30FA\u30FC-\u30FF\u3005-\u3007\u3400-\u9FFF\uF900-\uFAFF]/
+const OPENING = '「『（〈《【〔“'
 
-/** Elements a run never crosses: blocks and `<br>` (new line) and `<img>` (an inline gaiji
- *  is a character the run can't see). Tag names, not computed `display`, for speed. */
+/** Elements a run never crosses (an inline gaiji `<img>` is a character it can't see). */
 const BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'BR', 'CAPTION', 'DD', 'DETAILS',
   'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2',
@@ -44,15 +34,12 @@ const BLOCK_TAGS = new Set([
 
 const isBlock = (el: Element): boolean => BLOCK_TAGS.has(el.tagName.toUpperCase())
 
-/** The nearest block-level ancestor of `node`. */
 function blockOf(node: Node): Element | null {
   let el = node.parentElement
   while (el && !isBlock(el)) el = el.parentElement
   return el
 }
 
-/** Whether a line break separates text node `a` from the following text node `b`
- *  (different blocks, or a `<br>` / block element between them). */
 function breakBetween(doc: Document, a: Text, b: Text): boolean {
   if (blockOf(a) !== blockOf(b)) return true
   const w = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
@@ -69,8 +56,7 @@ function breakBetween(doc: Document, a: Text, b: Text): boolean {
 
 function caretPosition(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
   const anyDoc = doc as any
-  // WebKit's caretRangeFromPoint first, then the standard API. Either may throw (detached
-  // doc, odd coordinates); never let that escape the tap handler.
+  // WebKit's API first; either may throw, which must never escape the tap handler.
   try {
     if (anyDoc.caretRangeFromPoint) {
       const r: Range | null = anyDoc.caretRangeFromPoint(x, y)
@@ -90,39 +76,28 @@ function caretPosition(doc: Document, x: number, y: number): { node: Node; offse
   return null
 }
 
-/** Minimum hit slack (px) on every side, for text set solid (no leading to borrow). */
 const MIN_HIT_SLACK = 6
-/** Extra reading-axis slack (× font size). Modest, so a tap past a line end stays blank. */
 const READING_SLACK_EM = 0.15
 
-/** Per-axis tap slack around a glyph's box, in px. */
 interface GlyphSlack {
   x: number
   y: number
 }
 
-/**
- * Tap slack from the line metrics at `el`. The cross (line-stacking) axis gets half the
- * leading, so each line's target reaches exactly the midpoint to its neighbour; the reading
- * axis, where glyphs are contiguous, only a little. `leading = lineHeight − fontSize`
- * assumes ~1em-square glyphs, true for `WORD_CHAR`. Don't let it balloon: blank-tap
- * fall-through (chrome / dismiss) needs some taps to miss every glyph.
- */
+/** Tap slack: half the leading across lines (targets meet at the midpoint), a little along
+ *  them. Don't let it balloon: blank taps (chrome / dismiss) must miss every glyph. */
 function glyphSlack(win: Window | null, el: Element | null): GlyphSlack {
   const cs = win && el ? win.getComputedStyle(el) : null
   const vertical = cs ? !cs.writingMode.startsWith('horizontal') : false
   const fontSize = (cs && parseFloat(cs.fontSize)) || 16
-  // `line-height: normal` has no numeric px.
   let lineHeight = cs ? parseFloat(cs.lineHeight) : NaN
   if (!isFinite(lineHeight)) lineHeight = fontSize * 1.5
   const leading = Math.max(0, lineHeight - fontSize)
   const crossSlack = leading / 2 + MIN_HIT_SLACK
   const readingSlack = MIN_HIT_SLACK + fontSize * READING_SLACK_EM
-  // Every non-horizontal mode stacks lines along x.
   return vertical ? { x: crossSlack, y: readingSlack } : { x: readingSlack, y: crossSlack }
 }
 
-/** The character under the tap point. */
 interface GlyphHit {
   node: Text
   offset: number
@@ -130,11 +105,7 @@ interface GlyphHit {
   distance: number
 }
 
-/**
- * A character's box: the largest-area client rect, since WebKit adds a degenerate rect at
- * the end of the previous line (in 縦書き, the column to the right) for a line-start range.
- * It is the font box, excluding leading — hence `glyphSlack`.
- */
+/** The largest client rect: WebKit adds a degenerate one at the previous line's end. */
 function charRect(doc: Document, node: Text, offset: number): DOMRect | null {
   if (offset < 0 || offset >= node.data.length) return null
   const range = doc.createRange()
@@ -163,7 +134,6 @@ function hitDistance(r: DOMRect, x: number, y: number, slack: GlyphSlack): numbe
 function isInRuby(node: Node): boolean {
   let el = node.parentElement
   while (el) {
-    // XHTML tag names are lowercase.
     const tag = el.tagName.toUpperCase()
     if (tag === 'RT' || tag === 'RP') return true
     el = el.parentElement
@@ -171,7 +141,6 @@ function isInRuby(node: Node): boolean {
   return false
 }
 
-/** Trailing run of word-chars in `cells` (its suffix), capped at `max` cells. */
 function trailingRun(cells: CharPosition[], max: number): CharPosition[] {
   let i = cells.length
   let n = 0
@@ -182,7 +151,6 @@ function trailingRun(cells: CharPosition[], max: number): CharPosition[] {
   return cells.slice(i)
 }
 
-/** Leading run of word-chars in `cells` (its prefix), capped at `max` cells. */
 function leadingRun(cells: CharPosition[], max: number): CharPosition[] {
   let i = 0
   const cap = Math.min(cells.length, max)
@@ -190,14 +158,12 @@ function leadingRun(cells: CharPosition[], max: number): CharPosition[] {
   return cells.slice(0, i)
 }
 
-/** A TreeWalker over text nodes under `root`, skipping furigana and English. */
 function textWalker(doc: Document, root: Node = doc.body): TreeWalker {
   return doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (isInRuby(n) || englishAncestor(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   })
 }
 
-/** The text node before / after `node` in document order (furigana skipped). */
 function siblingText(doc: Document, node: Text, dir: 'prev' | 'next'): Text | null {
   const w = textWalker(doc)
   try {
@@ -208,15 +174,25 @@ function siblingText(doc: Document, node: Text, dir: 'prev' | 'next'): Text | nu
   return (dir === 'prev' ? w.previousNode() : w.nextNode()) as Text | null
 }
 
-/** A tap on furigana resolves to the nearest base character of the enclosing `<ruby>`
- *  (the reading sits right beside the base, so aimed taps often land on it). */
+/** A tap on furigana resolves to the nearest base of its `<ruby>`, if the point is on the ruby
+ *  (a blank tap past a short page can seed the caret in its last `<rt>`). */
 function rubyBaseHit(doc: Document, node: Text, x: number, y: number): GlyphHit | null {
   let el: Element | null = node.parentElement
   while (el && el.tagName.toUpperCase() !== 'RUBY') el = el.parentElement
   if (!el) return null
+  const slack = glyphSlack(doc.defaultView, el)
+  const all = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  let t: Text | null
+  let near = false
+  while (!near && (t = all.nextNode() as Text | null)) {
+    for (let k = 0; k < t.data.length && !near; k++) {
+      const r = charRect(doc, t, k)
+      near = !!r && hitDistance(r, x, y, slack) !== null
+    }
+  }
+  if (!near) return null
   const w = textWalker(doc, el)
   let best: GlyphHit | null = null
-  let t: Text | null
   while ((t = w.nextNode() as Text | null)) {
     for (let k = 0; k < t.data.length; k++) {
       const r = charRect(doc, t, k)
@@ -230,12 +206,8 @@ function rubyBaseHit(doc: Document, node: Text, x: number, y: number): GlyphHit 
   return best
 }
 
-/**
- * The glyph under (x, y). The caret APIs return the nearest caret *boundary*, which moves
- * to the next character past each glyph's mid-advance, so the caret is only a seed: measure
- * the seed character, its predecessor and (at a node boundary) the adjacent node's
- * character, and keep the box the point falls in.
- */
+/** The glyph under (x, y). The caret is a *boundary* (it moves on past mid-glyph), so measure
+ *  the seed, its predecessor and the adjacent node's character, and keep the box hit. */
 function resolveGlyph(doc: Document, x: number, y: number): GlyphHit | null {
   const pos = caretPosition(doc, x, y)
   if (!pos) return null
@@ -260,7 +232,6 @@ function resolveGlyph(doc: Document, x: number, y: number): GlyphHit | null {
   const push = (node: Text | null, offset: number) => {
     if (node && offset >= 0 && offset < node.data.length) candidates.push({ node, offset })
   }
-  // The seed and its predecessor (the mid-glyph correction; also covers end-of-node).
   push(seed, offset)
   push(seed, offset - 1)
   if (offset <= 0) {
@@ -289,13 +260,14 @@ export function extractTextAt(doc: Document, x: number, y: number): Extracted | 
   const hit = resolveGlyph(doc, x, y)
   if (!hit) return null
   const tapNode = hit.node
-  const tapOffset = hit.offset
+  let tapOffset = hit.offset
+  // An opening bracket is a near miss for the word it opens (「猫」 tapped on 「 → 猫).
+  if (OPENING.includes(tapNode.data.charAt(tapOffset)) && WORD_CHAR.test(tapNode.data.charAt(tapOffset + 1)))
+    tapOffset++
   if (!WORD_CHAR.test(tapNode.data.charAt(tapOffset))) return null
 
   const walker = textWalker(doc)
 
-  // Forward run from the tapped char. Capped while scanning, so a long paragraph node
-  // doesn't allocate cells only to discard them.
   let afterCells: CharPosition[] = []
   for (let k = tapOffset; k < tapNode.data.length && afterCells.length < MAX_AFTER; k++)
     afterCells.push({ node: tapNode, offset: k })
@@ -308,7 +280,6 @@ export function extractTextAt(doc: Document, x: number, y: number): Extracted | 
   }
   afterCells = leadingRun(afterCells, MAX_AFTER)
 
-  // Backward run: at most the last MAX_BEFORE chars before the tap.
   let beforeCells: CharPosition[] = []
   for (let k = Math.max(0, tapOffset - MAX_BEFORE); k < tapOffset; k++) beforeCells.push({ node: tapNode, offset: k })
   walker.currentNode = tapNode
@@ -342,4 +313,18 @@ export function rangeForSpan(doc: Document, positions: CharPosition[], start: nu
   } catch {
     return null
   }
+}
+
+/** The furigana of each ruby base in `positions`: a group base like 理沙 is one span. */
+export function rubyReadings(positions: CharPosition[]): RubySpan[] {
+  const out: RubySpan[] = []
+  for (let i = 0, end = 0; i < positions.length; i = end) {
+    const node = positions[i].node
+    for (end = i + 1; positions[end]?.node === node; ) end++
+    // The base's <rt> is the next sibling in its <ruby> (or of its <rb>), past any <rp>.
+    let s: Node | null = node.parentElement?.tagName.toUpperCase() === 'RB' ? node.parentElement : node
+    while ((s = s!.nextSibling) && s.nodeName.toUpperCase() === 'RP');
+    if (s?.nodeName.toUpperCase() === 'RT' && s.textContent) out.push({ start: i, end, rt: s.textContent })
+  }
+  return out
 }
