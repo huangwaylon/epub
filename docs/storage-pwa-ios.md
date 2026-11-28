@@ -14,7 +14,7 @@ the `/epub/` base: [deployment.md](./deployment.md). JMdict and the IPADIC cache
 | Type | Fields |
 |---|---|
 | `BookMeta` (`books`) | `id` (SHA-256 hex of the bytes; OPFS file stem and dedupe key), `title` (falls back to the file name), `author` (multiple joined with `、`), `language`, `dir: 'ltr' \| 'rtl'` (page progression), `cover?: Blob` (≤320px-wide WebP), `slug?` (bundled books: the catalog slug, stable across rebuilds), `fileName`, `fileSize`, `addedAt`, `lastOpenedAt` (shelf sort, descending) |
-| `ReadingProgress` (`progress`) | `bookId`, `cfi`, `fraction` (0..1, shelf ring), `label?`, `updatedAt` |
+| `ReadingProgress` (`progress`) | `bookId`, `cfi`, `fraction` (0..1, the page **start**: patch 9; shelf ring), `label?`, `updatedAt`. IDB only, one put per relocate once the user has moved (a debounced write is lost to a reload) |
 | `Annotation` (`annotations`) | `id`, `bookId`, `kind: 'highlight' \| 'bookmark'`, `cfi`, `text` (selection, looked-up word, or bookmark snippet), `note?`, `sectionLabel?`, `createdAt` |
 | `ReaderSettings` (`settings['reader']`) | below |
 
@@ -78,16 +78,21 @@ Stored as OPFS `books/<id>.epub`.
    the file (large EPUBs can OOM an iPad tab). A different hash than `expectedId` throws
    `ChecksumError` before anything is stored.
 2. **Dedupe:** an existing meta row gets its bytes restored if missing and `lastOpenedAt`
-   bumped. The reader's "please re-import" error relies on this.
+   bumped (a pending delete is cancelled). The reader's open-error state relies on this.
 3. `Promise.all([putBook(id, file), meta ?? parseMeta(file)])`. With `meta` foliate is not
    loaded. `parseMeta` imports foliate's `makeBook` dynamically and never throws (falls back to
-   the file-name title, no cover). `flattenLangMap` prefers `ja`, then `ja_JP`, then the first
+   the file-name title, no cover); an empty or unreadable package throws `ImportError` (no
+   retry). `flattenLangMap` prefers `ja`, then `ja_JP`, then the first
    value. The cover is downscaled to a 320px-wide WebP via `OffscreenCanvas`, keeping the
    original if that fails or is larger.
-4. `putBookMeta`. If step 3 or 4 throws, `deleteBook(id)` rolls back the bytes.
+4. `putBookMeta`. If step 3 or 4 throws, `deleteBook(id)` rolls back the bytes (after the
+   byte write settles).
 
-`removeBook` = `deleteBookCascade` + `deleteBook`; always use it (the cascade alone orphans
-the bytes). `supersedeBook(old, new)` = `moveBookData` + `removeBook(old)`. The `library`
+**Deferred delete.** `trashBook(id)` adds the id to `pendingDelete` (hidden from
+`listBooks` at once) behind a coalescing Undo toast; Undo or a re-import keeps it, expiry runs
+`purgeBook` (bytes first, rows last, so a crash midway leaves a re-importable row). No purge on
+`pagehide` (a reload fires it). `supersedeBook(old, new)` = `moveBookData` + an immediate purge
+(no Undo: nothing the user made is lost). The `library`
 store surfaces failures in `library.importError`, because a standalone iOS PWA has no
 visible console.
 
@@ -101,12 +106,13 @@ visible console.
 - **Status** (`deriveStatus`): in the library ⇒ `downloaded`; else the store's job
   (`downloading` 0–1, or `error`); else `update` if the library has an older build of the same
   slug (`bookSlug`: `BookMeta.slug`, else a `<slug>.epub` file name); else `available`.
-  Deleting a book returns it to `available`; nothing is auto-imported.
+  A pending-delete id counts as held (never offered Update; downloading it cancels the
+  delete); after the purge it is `available` again. Nothing is auto-imported.
 - **Download** (`downloadEntry`): fetch with `cache: 'no-cache'` (Pages serves `max-age=600`,
   and a cached older build fails the checksum), stream progress against Content-Length
   (ignored when content-encoded; falls back to `size`), fetch the cover (best-effort, from the
   precache), then `importEpub(file, { expectedId: id, meta })`.
-- **Stale app catalog:** on a `ChecksumError` the store refetches `catalog.json` bypassing the
+- **Stale app catalog:** on a `ChecksumError` (only) the store refetches `catalog.json` bypassing the
   precache and HTTP cache (`fetchCatalog({ fresh: true })`) and retries once against the live
   entry for that slug.
 - **Update:** after a download, an older build of the same slug is replaced via
@@ -134,7 +140,7 @@ visible console.
 | `navigateFallback` | `` `${base}index.html` `` |
 | `cleanupOutdatedCaches` | `true` (precaches only) |
 | `runtimeCaching` | `/\/books\/[^/]+\.epub$/` → `NetworkOnly` (bytes go to OPFS; a Cache API copy would double storage). `/\/kuromoji\/dict\/.*\.dat\.gz$/` → `CacheFirst`, `kuromoji-ipadic-v2` (= `IPADIC_CACHE`), `statuses: [0, 200]`, **no `expiration`** (a partial shard set builds no trie) |
-| `devOptions` | `{ enabled: true, type: 'module' }`: the SW also runs under `vite dev` |
+| `devOptions` | enabled only with `PWA_DEV=1` (`type: 'module'`): plain `vite dev` has no SW, so stale precaches never shadow edits; `vite preview` keeps the `/epub/` base |
 
 `main.ts` deletes the superseded `kuromoji-ipadic` cache (`cleanupOutdatedCaches` doesn't touch
 runtime caches) and, 4 s after launch when online with the dictionary installed, calls
