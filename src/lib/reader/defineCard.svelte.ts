@@ -15,8 +15,7 @@ import { wordAnchor, type AnchorRect } from '../util/anchoredPosition'
 export interface DefineDeps {
   controller: () => ReaderController | null
   englishFor: (node: Node | null | undefined) => Element | null // null: none, or show-all on
-  /** Reader's single highlight create path (paint + record); a `headword` makes a word record. */
-  addHighlight: (cfi: string, text: string, headword?: string) => void
+  addHighlight: (cfi: string, text: string, headword?: string) => void // Reader's paint + record path
 }
 
 const rectsInTop = (doc: Document, range: Range) => [...range.getClientRects()].map((r) => frameRectToTop(doc.defaultView?.frameElement, r))
@@ -73,8 +72,7 @@ export class DefineSession {
   get record() {
     return void annotations.items, this.cfi ? savedRecord(this.cfi, this.headword || undefined) : undefined
   }
-  /** The e2e view (`__tsuzuri.dictState`). */
-  get state() {
+  get state() { // the e2e view (`__tsuzuri.dictState`)
     const { open, needsDownload, translation, translationOpen } = this
     return { open, result: this.result && { entries: this.result.entries }, needsDownload, translation, translationOpen }
   }
