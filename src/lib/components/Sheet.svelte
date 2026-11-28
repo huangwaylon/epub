@@ -50,11 +50,11 @@
     wasOpen = open
   })
 
-  // A real trap: Tab / Shift-Tab wrap inside the sheet (the page behind is `inert`).
+  // A real trap: Tab / Shift-Tab wrap inside the sheet (the page behind is not inert).
   function trapTab(e: KeyboardEvent) {
     if (e.key !== 'Tab' || !sheetEl) return
     const items = [
-      ...sheetEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, textarea, [tabindex="0"]'),
+      ...sheetEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, textarea, summary, [tabindex="0"]'),
     ].filter((el) => el.getClientRects().length > 0)
     if (!items.length) return
     const first = items[0]
