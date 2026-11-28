@@ -1,4 +1,9 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+/// <reference types="node" />
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import golden from './lookup.golden.json'
+import type { RubySpan } from './lookupTypes'
 
 // --- Mocks -----------------------------------------------------------------
 //
@@ -18,16 +23,22 @@ vi.mock('@birchill/jpdict-idb', () => ({
 }))
 
 let segmenterReadyValue = false
-type Span = { start: number; end: number }
+type Span = { start: number; end: number; ends?: Set<number>; before?: number[] }
 let tokenSpanImpl: (text: string, tapOffset: number) => Span | null = () => null
 const ensureSegmenter = vi.fn(async () => undefined)
 vi.mock('./segment', () => ({
   ensureSegmenter: () => ensureSegmenter(),
   segmenterReady: () => segmenterReadyValue,
-  tokenSpanAt: (text: string, tapOffset: number) => tokenSpanImpl(text, tapOffset),
+  tokenSpanAt: (text: string, tapOffset: number) => {
+    const span = tokenSpanImpl(text, tapOffset)
+    return span && { ends: new Set<number>(), before: [], ...span }
+  },
 }))
 
-import { lookupAt, resolveLookup, warmup, isSegmenterReady } from './lookup'
+import { resolveLookup, warmup } from './lookup'
+
+const resolveAt = async (text: string, tapOffset: number, ruby?: RubySpan[]) => (await resolveLookup(text, tapOffset, ruby)).result
+const lookupAt = resolveAt
 
 /** Forward-only match from the head of `text` (greedy path, tap on the first char). */
 const lookup = (text: string) => lookupAt(text, 0)
@@ -102,7 +113,7 @@ describe('lookupAt', () => {
     expect(res!.matchStart).toBe(0)
     expect(res!.matchLength).toBe(2)
     expect(res!.entries[0].headword).toBe('決心')
-    expect(res!.reasons).toEqual([])
+    expect(res!.entries[0].reasons).toEqual([])
   })
 
   it('falls back to greedy leftmost-covering when kuromoji is not ready', async () => {
@@ -204,7 +215,8 @@ describe('lookupAt — kuromoji readiness', () => {
     })
     setDict(AMBIGUOUS)
 
-    const { lookupAt: fresh } = await freshLookup()
+    const { resolveLookup: r } = await freshLookup()
+    const fresh = async (t: string, o: number) => (await r(t, o)).result
     const res = await fresh('今日本', 1)
     expect(res!.matchStart).toBe(1)
     expect(res!.entries[0].headword).toBe('日本')
@@ -217,7 +229,8 @@ describe('lookupAt — kuromoji readiness', () => {
     ensureSegmenter.mockImplementation(() => new Promise<undefined>(() => {})) // never settles
     setDict(AMBIGUOUS)
 
-    const { lookupAt: fresh } = await freshLookup()
+    const { resolveLookup: r } = await freshLookup()
+    const fresh = async (t: string, o: number) => (await r(t, o)).result
     let settled = false
     const p = fresh('今日本', 1).then((r) => {
       settled = true
@@ -253,7 +266,8 @@ describe('lookupAt — kuromoji readiness', () => {
       猫: [word({ k: '猫', r: 'ねこ', pos: ['n'], glosses: ['cat'] })],
     })
 
-    const { lookupAt: fresh } = await freshLookup()
+    const { resolveLookup: r } = await freshLookup()
+    const fresh = async (t: string, o: number) => (await r(t, o)).result
     const first = fresh('今日本', 1)
     await vi.advanceTimersByTimeAsync(500)
     expect((await first)!.entries[0].headword).toBe('今日') // greedy
@@ -263,13 +277,6 @@ describe('lookupAt — kuromoji readiness', () => {
     // awaiting it directly under fake timers would deadlock if it re-waited.
     const res = await fresh('猫', 0)
     expect(res!.entries[0].headword).toBe('猫')
-  })
-
-  it('reports segmenter readiness to the caller (isSegmenterReady)', () => {
-    segmenterReadyValue = false
-    expect(isSegmenterReady()).toBe(false)
-    segmenterReadyValue = true
-    expect(isSegmenterReady()).toBe(true)
   })
 })
 
@@ -356,7 +363,7 @@ describe('matchAt (via lookup)', () => {
     const res = await lookup('食べた')
     expect(res).not.toBeNull()
     expect(res!.entries[0].headword).toBe('食べる')
-    expect(res!.reasons).toContain('past')
+    expect(res!.entries[0].reasons).toContain('past')
   })
 
   it('always accepts the original surface form even with a non-inflectable POS', async () => {
@@ -366,7 +373,7 @@ describe('matchAt (via lookup)', () => {
     const res = await lookup('猫')
     expect(res).not.toBeNull()
     expect(res!.matchLength).toBe(1)
-    expect(res!.reasons).toEqual([])
+    expect(res!.entries[0].reasons).toEqual([])
     expect(res!.entries[0].senses[0].pos).toContain('noun')
   })
 
@@ -421,25 +428,25 @@ describe('POS label rendering', () => {
 // lead.
 
 /** A jpdict-idb record as returned for a *kana* search, with match metadata. */
-function kanaHit(opts: { id: number; k?: string; r: string; pos: string[]; glosses: string[]; uk?: boolean }): any {
+function kanaHit(opts: { id: number; k?: string; r: string; pos: string[]; glosses: string[]; uk?: boolean; common?: boolean }): any {
   return {
     id: opts.id,
-    k: opts.k ? [{ ent: opts.k, match: true }] : [],
-    r: [{ ent: opts.r, match: true, matchRange: [0, opts.r.length] }],
+    k: opts.k ? [{ ent: opts.k, match: true, ...(opts.common ? { p: ['ichi1'] } : {}) }] : [],
+    r: [{ ent: opts.r, match: true, matchRange: [0, opts.r.length], ...(opts.common ? { p: ['ichi1'] } : {}) }],
     s: [{ pos: opts.pos, g: opts.glosses.map((str) => ({ str })), match: true, ...(opts.uk ? { misc: ['uk'] } : {}) }],
   }
 }
 
 describe('matchAt — every candidate at the winning length', () => {
   const SHITA = [
-    kanaHit({ id: 1, k: '下', r: 'した', pos: ['n'], glosses: ['below'] }),
-    kanaHit({ id: 2, k: '舌', r: 'した', pos: ['n'], glosses: ['tongue'] }),
+    kanaHit({ id: 1, k: '下', r: 'した', pos: ['n'], glosses: ['below'], common: true }),
+    kanaHit({ id: 2, k: '舌', r: 'した', pos: ['n'], glosses: ['tongue'], common: true }),
   ]
-  const SURU = [kanaHit({ id: 3, k: '為る', r: 'する', pos: ['vs-i'], glosses: ['to do'], uk: true })]
+  const SURU = [kanaHit({ id: 3, k: '為る', r: 'する', pos: ['vs-i'], glosses: ['to do'], uk: true, common: true })]
 
   it('勉強した (tap し): the verb する leads, with its reasons; the nouns follow', async () => {
     segmenterReadyValue = true
-    tokenSpanImpl = () => ({ start: 2, end: 3 }) // 勉強 | し | た
+    tokenSpanImpl = () => ({ start: 2, end: 3, ends: new Set([2]) }) // 勉強 | し | た
     setDict({ した: SHITA, する: SURU })
     const res = await lookupAt('勉強した', 2)
     expect(res!.matchStart).toBe(2)
@@ -448,12 +455,11 @@ describe('matchAt — every candidate at the winning length', () => {
     expect(res!.entries[0].reasons).toEqual(['past'])
     expect(res!.entries[0].kanaOnly).toBe(true) // usually kana ⇒ shown as する, not 為る
     expect(res!.entries[1].reasons).toEqual([])
-    expect(res!.reasons).toEqual(['past']) // top-level mirrors entries[0]
   })
 
   it('したように (tap し): an uncommon conjugation parse (したる) yields to common する', async () => {
     segmenterReadyValue = true
-    tokenSpanImpl = () => ({ start: 0, end: 1 }) // し | た | よう | に
+    tokenSpanImpl = () => ({ start: 0, end: 1, ends: new Set([2, 4, 5]) }) // し | た | よう | に
     const SHITARU = [kanaHit({ id: 9, r: 'したる', pos: ['v1'], glosses: ['(obscure)'] })]
     const COMMON_SURU = SURU.map((w) => ({ ...w, r: w.r.map((r: any) => ({ ...r, p: ['s1'] })) }))
     setDict({ したる: SHITARU, した: SHITA, する: COMMON_SURU })
@@ -462,9 +468,21 @@ describe('matchAt — every candidate at the winning length', () => {
     expect(res!.entries[0].headword).toBe('する')
   })
 
+  it('しれないと (tap な): the auxiliary ない, not 泣く via a Kansai 〜とる stem', async () => {
+    segmenterReadyValue = true
+    tokenSpanImpl = () => ({ start: 2, end: 4, ends: new Set([3]) }) // しれ | ない | と
+    setDict({
+      ない: [kanaHit({ id: 20, r: 'ない', pos: ['aux-adj'], glosses: ['not'], common: true })],
+      なく: [kanaHit({ id: 21, k: '泣く', r: 'なく', pos: ['v5k'], glosses: ['to cry'], common: true })],
+    })
+    const res = await lookupAt('しれないと', 2)
+    expect(res!.matchLength).toBe(2)
+    expect(res!.entries[0].headword).toBe('ない')
+  })
+
   it('した never deinflects to godan 知る (its past is 知った) via the ichidan rule', async () => {
     segmenterReadyValue = true
-    tokenSpanImpl = () => ({ start: 2, end: 3 })
+    tokenSpanImpl = () => ({ start: 2, end: 3, ends: new Set([2]) })
     const SHIRU = [kanaHit({ id: 7, k: '知る', r: 'しる', pos: ['v5r'], glosses: ['to know'] })]
     setDict({ した: SHITA, しる: SHIRU, する: SURU })
     const res = await lookupAt('勉強した', 2)
@@ -500,12 +518,12 @@ describe('matchAt — every candidate at the winning length', () => {
 
   it('いた → いる over 板, きた → 来る over 北', async () => {
     segmenterReadyValue = true
-    tokenSpanImpl = (text) => ({ start: text.length - 2, end: text.length - 1 }) // …|い|た
+    tokenSpanImpl = (text) => ({ start: text.length - 2, end: text.length - 1, ends: new Set([2]) }) // …|い|た
     setDict({
-      いた: [kanaHit({ id: 10, k: '板', r: 'いた', pos: ['n'], glosses: ['board'] })],
-      いる: [kanaHit({ id: 11, k: '居る', r: 'いる', pos: ['v1'], glosses: ['to be'], uk: true })],
-      きた: [kanaHit({ id: 12, k: '北', r: 'きた', pos: ['n'], glosses: ['north'] })],
-      くる: [kanaHit({ id: 13, k: '来る', r: 'くる', pos: ['vk'], glosses: ['to come'] })],
+      いた: [kanaHit({ id: 10, k: '板', r: 'いた', pos: ['n'], glosses: ['board'], common: true })],
+      いる: [kanaHit({ id: 11, k: '居る', r: 'いる', pos: ['v1'], glosses: ['to be'], uk: true, common: true })],
+      きた: [kanaHit({ id: 12, k: '北', r: 'きた', pos: ['n'], glosses: ['north'], common: true })],
+      くる: [kanaHit({ id: 13, k: '来る', r: 'くる', pos: ['vk'], glosses: ['to come'], common: true })],
     })
     const ita = await lookupAt('ここにいた', 3)
     expect(ita!.entries[0].headword).toBe('いる')
@@ -514,6 +532,17 @@ describe('matchAt — every candidate at the winning length', () => {
     expect(kita!.entries[0].headword).toBe('来る') // not usually kana ⇒ the kanji it's a reading of
     expect(kita!.entries[0].reading).toBe('くる')
     expect(kita!.entries[0].reasons).toEqual(['past'])
+  })
+
+  it('a bare prefix ranks after a free word (〜ていく: 行く over 幾)', async () => {
+    setDict({
+      いく: [
+        kanaHit({ id: 20, k: '幾', r: 'いく', pos: ['pref'], glosses: ['some'], common: true }),
+        kanaHit({ id: 21, k: '行く', r: 'いく', pos: ['v5k-s'], glosses: ['to go'], common: true }),
+      ],
+    })
+    const res = await lookup('いく')
+    expect(res!.entries.map((e) => e.headword)).toEqual(['行く', '幾'])
   })
 
   it('dedupes an entry reached by several candidates, keeping the least-inflected', async () => {
@@ -633,5 +662,244 @@ describe('warmup', () => {
     expect(await warmup()).toBe(true)
     expect(getWords).toHaveBeenCalled()
     expect(ensureSegmenter).toHaveBeenCalled()
+  })
+})
+
+// --- Golden: real kuromoji boundaries + real JMdict records ------------------------
+//
+// lookup.golden.json holds the raw `getWords(term, { matchType: 'exact', limit: 8 })`
+// records (trimmed to the fields lookup.ts reads) for every term these cases query, dumped
+// from the real JMdict in the browser. Token spans come from stock kuromoji over the
+// package IPADIC — the same boundaries as the app's lean path (segment.golden.test.ts).
+// To add a case: log the terms getWords receives for it, dump them, merge into the JSON.
+
+describe('golden — real tokenization and dictionary data', () => {
+  let tok: any
+  let real: typeof import('./segment')
+
+  beforeAll(async () => {
+    real = await vi.importActual<typeof import('./segment')>('./segment')
+    const require = createRequire(import.meta.url)
+    const dicPath = join(dirname(require.resolve('@sglkc/kuromoji/package.json')), 'dict')
+    tok = await new Promise((resolve, reject) =>
+      require('@sglkc/kuromoji').builder({ dicPath }).build((err: unknown, t: unknown) => (err ? reject(err) : resolve(t))),
+    )
+  }, 60_000)
+
+  beforeEach(() => {
+    segmenterReadyValue = true
+    tokenSpanImpl = (text, tapOffset) => real.spanAt(real.tokenSpans(tok, text), tapOffset)
+    getWords.mockImplementation(async (term: string) => structuredClone((golden as Record<string, any[]>)[term] ?? []))
+  })
+
+  /** `[matched surface, headwords in order, reasons of entries[0]]`. */
+  async function look(text: string, tapOffset: number, ruby?: RubySpan[]) {
+    const res = (await lookupAt(text, tapOffset, ruby))!
+    return {
+      span: text.slice(res.matchStart, res.matchStart + res.matchLength),
+      heads: res.entries.map((e) => e.headword),
+      readings: res.entries.map((e) => e.reading),
+      reasons: res.entries[0].reasons,
+      entries: res.entries,
+    }
+  }
+
+  it.each([
+    // A particle stays a particle: the match may only run past its token onto a later
+    // token boundary with a common entry (was にす / はシャ / たま).
+    ['それにすると', 2, 'に', 'に'],
+    ['私はシャツ', 1, 'は', 'は'],
+    ['したまま', 1, 'た', 'た'], // the auxiliary, not 他 read た
+    ['そうだったんだ', 6, 'だ', 'だ'],
+  ])('%s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect(r.span).toBe(span)
+    expect(r.heads[0]).toBe(head)
+  })
+
+  // From the 600-tap survey of a real novel: spans that used to run into the next word.
+  it.each([
+    ['贅沢なことに', 4, 'こと'], // not 殊に (a reading-only match)
+    ['アルバイトのほうがいいの', 6, 'ほう'], // not 邦画
+    ['見えてきた', 2, 'て'], // not テキ (katakana) from a one-kana token
+    ['入ったからだ', 3, 'から'], // not 体
+    ['彼女がいた', 2, 'が'], // not ガイ
+    ['飲んでみるとじんわり', 5, 'と'], // not 閉じる (と|じん) // not 閉じる (と|じん)
+    ['ココアさんのような若い', 6, 'ような'], // a functional word may run into kana
+    ['夢だったんだよね', 4, 'んだ'],
+    ['半世紀ロマンス', 0, '半世紀'], // into kanji: no priority tag needed
+    ['テーブル席が', 3, 'テーブル席'],
+    ['書かれている', 2, 'れている'], // the auxiliary れる conjugates past its token
+  ])('survey: %s @%i → %s', async (text, at, span) => {
+    expect((await look(text, at)).span).toBe(span)
+  })
+
+  it('そうだったんだ @だっ → the expression だった (was だったん 韃靼)', async () => {
+    const r = await look('そうだったんだ', 2)
+    expect(r.span).toBe('だった')
+    expect(r.heads[0]).toBe('だった')
+  })
+
+  it('そのことを @の → その: kuromoji tokenises その as one pre-noun word (was そのこと)', async () => {
+    const r = await look('そのことを', 1)
+    expect(r.span).toBe('その')
+    expect(r.heads[0]).toBe('その')
+  })
+
+  it('勉強した @し → する (past) first', async () => {
+    const r = await look('勉強した', 2)
+    expect(r.span).toBe('した')
+    expect(r.heads[0]).toBe('する')
+    expect(r.reasons).toEqual(['past'])
+    expect(r.heads).toContain('下')
+  })
+
+  it.each([
+    ['言われ', '言う', ['passive']],
+    ['書かれ', '書く', ['passive']],
+    ['置かれ', '置く', ['passive']],
+    ['食べさせ', '食べる', ['causative']],
+  ])('masu-stem %s → %s %j', async (text, head, reasons) => {
+    const r = await look(text, 0)
+    expect(r.span).toBe(text)
+    expect(r.heads).toEqual([head])
+    expect(r.reasons).toEqual(reasons)
+  })
+
+  it('食べ → 食べる with no junk; 見せ → 見せる first', async () => {
+    expect((await look('食べ', 0)).heads).toEqual(['食べる'])
+    expect((await look('見せ', 0)).heads[0]).toBe('見せる')
+  })
+
+  it('お茶 / ご飯: a kana prefix still joins the kanji after it', async () => {
+    expect((await look('お茶', 0)).span).toBe('お茶')
+    expect((await look('お茶', 1)).heads[0]).toBe('お茶')
+    expect((await look('ご飯', 0)).heads[0]).toBe('ご飯')
+  })
+
+  it('だろう: the expression before the rare deinflection だる', async () => {
+    const r = await look('だろう', 0)
+    expect(r.heads.slice(0, 2)).toEqual(['だろう', 'だる'])
+  })
+
+  it('書 → しょ first (ふみ is a reading of the spelling 文)', async () => {
+    expect((await look('書', 0)).readings[0]).toBe('しょ')
+  })
+
+  it('kana headwords: の (乃/之 are sK), ぼんやり (only the reading is common)', async () => {
+    expect((await look('の', 0)).heads[0]).toBe('の')
+    expect((await look('ぼんやり', 0)).heads[0]).toBe('ぼんやり')
+  })
+
+  it('an imperative reading does not swallow sentence-final な/よ', async () => {
+    const a = await look('託されるな', 0)
+    expect(a.span).toBe('託される')
+    expect(a.reasons).toEqual(['passive'])
+    const b = await look('くれてよ', 0)
+    expect(b.span).toBe('くれて')
+    expect(b.heads[0]).toBe('くれる')
+  })
+
+  it('したように @し → する (an uncommon したる parse never stretches the match)', async () => {
+    const r = await look('したように', 0)
+    expect(r.span).toBe('した')
+    expect(r.heads[0]).toBe('する')
+  })
+
+  // KNOWN BAD: kuromoji splits 昨|日本, so a tap on 日 answers 日本 rather than 昨日.
+  it('昨日本 @日 → 日本 (known-bad: should be 昨日)', async () => {
+    expect((await look('昨日本', 1)).span).toBe('日本')
+  })
+
+  // Real kuromoji always splits し|た, so the single-token 机のした case is covered by the
+  // stubbed test above; with real tokens the verb leads and 下 is still offered.
+  it('机のした @し (real tokens) → する first, 下 offered', async () => {
+    const r = await look('机のした', 2)
+    expect(r.heads[0]).toBe('する')
+    expect(r.heads).toContain('下')
+  })
+
+  it('furigana picks the reading: 空 read そら (not から), 月 read つき', async () => {
+    const sora = await look('空には', 0, [{ start: 0, end: 1, rt: 'そら' }])
+    expect(sora.readings.every((r) => r === 'そら')).toBe(true)
+    expect((await look('空には', 0)).readings).toContain('から')
+    expect((await look('月が出た', 0, [{ start: 0, end: 1, rt: 'つき' }])).readings[0]).toBe('つき')
+  })
+
+  it('gloss ruby that fits no reading (本気 read マジ) leaves the entries unchanged', async () => {
+    const plain = await look('本気で', 0)
+    expect(await look('本気で', 0, [{ start: 0, end: 2, rt: 'マジ' }])).toEqual(plain)
+  })
+
+  it('a multi-character ruby group is atomic (理沙 read りさ is not 理 + 沙)', async () => {
+    expect(await lookupAt('理沙は', 0, [{ start: 0, end: 2, rt: 'りさ' }])).toBeNull()
+    expect(await lookupAt('理沙は', 1, [{ start: 0, end: 2, rt: 'りさ' }])).toBeNull()
+  })
+
+  it.each([
+    ['泰子さんが', 3, 'さん', 'さん'],
+    ['ダイエット中らしい', 5, '中', 'ちゅう'],
+    ['彼女達は', 2, '達', 'たち'],
+    ['お茶をご', 3, 'ご', 'ご'], // 御 (pref/suf) before 五 and 碁
+    ['猫が中に', 2, '中', 'なか'], // after a particle nothing attaches
+  ])('a glued suffix attaches: %s @%i → %s【%s】', async (text, at, span, reading) => {
+    const r = await look(text, at)
+    expect(r.span).toBe(span)
+    expect(r.readings[0]).toBe(reading)
+  })
+
+  it('compound lookback: 私|たち, 何|度, 保護|者 end at the tapped token', async () => {
+    expect((await look('私たちは', 1)).span).toBe('私たち')
+    expect((await look('私たちは', 2)).span).toBe('私たち')
+    expect((await look('何度も', 1)).span).toBe('何度')
+    expect((await look('保護者さん', 2)).span).toBe('保護者')
+  })
+
+  it('lookback never takes a conjugation or a kana-ending non-noun', async () => {
+    const r = await look('勉強した', 2)
+    expect([r.span, r.heads[0]]).toEqual(['した', 'する'])
+    expect((await look('今日は', 2)).heads[0]).toBe('は') // not こんにちは
+  })
+
+  it('彼の: a rare kanji spelling (彼の read あの) never stretches past 彼', async () => {
+    const r = await look('彼のことが', 0)
+    expect([r.span, r.heads[0]]).toEqual(['彼', '彼'])
+  })
+
+  it('できる (fewest deinflection steps), not the potential of する, even glued', async () => {
+    const r = await look('できた', 0)
+    expect([r.heads[0], r.reasons]).toEqual(['できる', ['past']])
+    expect((await look('主張できなくて', 2)).heads[0]).toBe('できる')
+  })
+
+  it('a kanji spelling not usually kana runs into kana (ひとり暮らし is sK, 眉をひそめる)', async () => {
+    expect((await look('ひとり暮らしだ', 0)).span).toBe('ひとり暮らし')
+    expect((await look('眉をひそめる', 0)).span).toBe('眉をひそめる')
+  })
+
+  it('conjugated set phrases and kana verbs run past the token (novels conjugate them)', async () => {
+    expect((await look('眉をひそめて言った', 0)).span).toBe('眉をひそめて')
+    expect((await look('眉を顰めた', 0)).span).toBe('眉を顰めた')
+    expect((await look('纏わり付いていた', 0)).heads[0]).toBe('纏わり付く')
+    const r = await look('まとわりついていた', 0) // not 的 (まと): nothing covers the token
+    expect([r.span, r.heads[0]]).toEqual(['まとわりついていた', 'まとわりつく'])
+  })
+
+  it('a hiragana token: no dialect parse, no span starting mid-token', async () => {
+    expect((await look('うっとりする', 2)).heads[0]).toBe('うっとり') // not 打つ (Kansai)
+    expect((await look('ぽかんと口を', 3)).heads[0]).toBe('と') // not カント
+    expect((await look('ぺりぺりとはがした', 4)).span).toBe('とは') // not 吏読 (りと)
+  })
+
+  it('flags grammar entries and drops their pitch', async () => {
+    const top = async (text: string, at: number) => (await look(text, at)).entries[0]
+    for (const [text, at] of [['猫の', 1], ['思います', 2], ['彼女達は', 2], ['私たちは', 0], ['するんだ', 2], ['その本', 0], ['する', 0], ['だろうね', 0], ['ていた', 1]] as const)
+      expect((await top(text, at)).grammar, text).toBe(true)
+    expect((await top('ちょっと待って', 0)).grammar).toBe(false) // adverb first; its interjection sense doesn't count
+    expect((await top('猫の', 1)).pitch).toBeUndefined() // particle の
+    const neko = await top('猫が', 0)
+    expect([neko.grammar, neko.pitch]).toEqual([false, 1])
+    expect((await top('目の前に', 0)).phrase).toBe(true) // exp + n only
+    expect((await top('眉をひそめる', 0)).phrase).toBeUndefined()
   })
 })

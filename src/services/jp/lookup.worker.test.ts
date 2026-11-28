@@ -14,7 +14,6 @@ let segmenterReady = false
 vi.mock('./lookup', () => ({
   resolveLookup: (text: string, tap: number) => resolveLookup(text, tap),
   warmup: () => warmup(),
-  isSegmenterReady: () => segmenterReady,
 }))
 
 const posted: any[] = []
@@ -38,16 +37,15 @@ describe('lookup.worker', () => {
   it('replies with the readiness captured at decision time, not after the lookup', async () => {
     resolveLookup.mockImplementation(async () => {
       segmenterReady = true // kuromoji finished while the greedy lookup was querying
-      return { result: { matchStart: 0, matchLength: 1, reasons: [], entries: [] }, ready: false }
+      return { result: { matchStart: 0, matchLength: 1, entries: [] }, ready: false }
     })
     await onmessage({ data: { type: 'lookup', id: 1, text: '猫', tapOffset: 0 } })
     expect(posted).toEqual([{ id: 1, result: expect.any(Object), ready: false }])
   })
 
-  it('answers a ping immediately with liveness and readiness', async () => {
-    segmenterReady = true
+  it('answers a ping immediately', async () => {
     await onmessage({ data: { type: 'ping', id: 2 } })
-    expect(posted).toEqual([{ id: 2, result: true, ready: true }])
+    expect(posted).toEqual([{ id: 2, result: true }])
   })
 
   it('reports the warmup result', async () => {
