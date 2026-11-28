@@ -176,7 +176,7 @@
   // jpdict-idb reports the words series ready early in the download (~17%): a card still
   // empty once the download and warm finish looks again.
   function downloadDict() {
-    downloadAndWarmDictionary().then(() => session.open && !session.result?.entries.length && session.runLookup(), () => {})
+    downloadAndWarmDictionary().then(() => void (session.open && !session.result?.entries.length && session.runLookup()), () => {})
   }
 
   function toggleBookmark() {
