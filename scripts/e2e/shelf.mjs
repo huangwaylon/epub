@@ -1,12 +1,13 @@
 // Shelf + bundled-book downloads, end to end in real Chrome (fresh profile = first visit).
 //
-//   npm run build && node scripts/e2e/shelf.mjs [dev]
+//   npm run build && node scripts/e2e/shelf.mjs        (or `PWA_DEV=1 node scripts/e2e/shelf.mjs dev`:
+//                                                      dev has no service worker without it)
 //
 // Per device preset: load metrics (navigation timing, FCP/LCP, transferred bytes) and a
 // screenshot at /tmp/shelf-<device>.png. On iPad: download one book (progress screenshot
 // under a throttled network), open it (reader text present), delete it (returns to
-// "available"), fail a download with the server down (offline), then time "Download all".
-import { launch, serve, DEVICES } from './lib.mjs'
+// "available" once its Undo window ends: a pending delete still counts as present), fail a download with the server down (offline), then time "Download all".
+import { launch, serve, sleep, DEVICES } from './lib.mjs'
 
 const mode = process.argv[2] === 'dev' ? 'dev' : 'preview'
 // A port of its own: other checkouts' harness runs use the defaults.
@@ -14,7 +15,6 @@ const port = Number(process.env.PORT ?? (mode === 'dev' ? 5317 : 5318))
 let server = await serve(mode, port)
 let browser, page
 const url = server.url
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const results = { mode, devices: {}, flow: {} }
 
 /** Collects paint + LCP entries from the very first byte. */
