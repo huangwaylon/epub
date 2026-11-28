@@ -33,7 +33,7 @@
     >
       {#if opt.icon}<Icon name={opt.icon} size="sm" />{/if}
       {#if opt.label ?? !opt.icon}<span lang={opt.lang}>{opt.label ?? opt.value}</span>{/if}
-      {#if opt.count !== undefined}<span class="count">{opt.count}</span>{/if}
+      {#if opt.count}<span class="count">{opt.count}</span>{/if}
     </button>
   {/each}
 </div>
@@ -58,7 +58,7 @@
     padding: 0 var(--sp-3);
     border-radius: var(--r-full);
     font-size: var(--fs-body);
-    font-weight: 550;
+    font-weight: 500;
     color: var(--ink-soft);
     white-space: nowrap;
     transition:
@@ -85,9 +85,5 @@
     font-variant-numeric: tabular-nums;
     color: var(--ink-soft);
     background: var(--control-track);
-  }
-  .opt.active .count {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 </style>

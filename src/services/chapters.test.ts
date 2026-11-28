@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildChapterIndex, chapterAt, chapterOrder } from './chapters'
+import { chapterStarts, chapterAt } from './chapters'
 import type { TocItem } from './reader/types'
 
 const TOC: TocItem[] = [
@@ -24,34 +24,47 @@ const resolve = (href: string) => {
   return { index: i }
 }
 
-describe('buildChapterIndex', () => {
+describe('chapterStarts', () => {
   it('maps labelled entries to section starts, first of a shared start, ascending', () => {
-    expect(buildChapterIndex(TOC, FRACTIONS, resolve)).toEqual([
+    expect(chapterStarts(TOC, FRACTIONS, resolve)).toEqual([
       { start: 0, label: 'Cover' },
       { start: 0.1, label: 'Part One' },
       { start: 0.5, label: 'Chapter 2' },
       { start: 0.9, label: 'Afterword' },
     ])
   })
-  it('is empty without fractions or a resolver', () => {
-    expect(buildChapterIndex(TOC, [], resolve)).toEqual([])
-    expect(buildChapterIndex(TOC, FRACTIONS, undefined)).toEqual([])
+  it('is empty without fractions', () => {
+    expect(chapterStarts(TOC, [], resolve)).toEqual([])
+  })
+  it('walks nested entries out of order and skips unlabelled, unresolvable and out-of-range ones', () => {
+    const r = (href: string) => {
+      if (href === 'bad.xhtml') throw new Error('unresolvable')
+      const m = /^s(\d+)/.exec(href)
+      return m ? { index: Number(m[1]) } : null
+    }
+    const toc = [
+      { label: 'Two', href: 's2.xhtml', subitems: [{ label: 'Two-a', href: 's2.xhtml#a' }] },
+      { label: ' One ', href: 's1.xhtml' },
+      { label: '', href: 's3.xhtml' },
+      { label: 'Bad', href: 'bad.xhtml' },
+      { label: 'Far', href: 's9.xhtml' },
+      { label: 'None' },
+    ]
+    expect(chapterStarts(toc, [0, 0.1, 0.4, 0.7], r)).toEqual([
+      { start: 0.1, label: 'One' },
+      { start: 0.4, label: 'Two' },
+    ])
   })
 })
 
 describe('chapterAt', () => {
-  const starts = buildChapterIndex(TOC, FRACTIONS, resolve)
+  const starts = chapterStarts(TOC, FRACTIONS, resolve)
   it('returns the chapter containing the fraction', () => {
     expect(chapterAt(starts, 0.05)).toBe('Cover')
     expect(chapterAt(starts, 0.1)).toBe('Part One')
     expect(chapterAt(starts, 0.0999999)).toBe('Part One') // within 1e-6 of the start
     expect(chapterAt(starts, 0.95)).toBe('Afterword')
     expect(chapterAt([], 0.5)).toBe('')
-  })
-})
-
-describe('chapterOrder', () => {
-  it('lists trimmed labels depth-first in TOC order', () => {
-    expect(chapterOrder(TOC)).toEqual(['Cover', 'Part One', 'Chapter 1', 'Chapter 2', 'Broken', 'Afterword'])
+    expect(chapterAt([{ start: 0.1, label: 'One' }], 0)).toBe('') // before the first chapter
   })
 })

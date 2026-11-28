@@ -9,18 +9,18 @@
     title,
     onclose,
     children,
-    maxHeight = '85dvh',
     variant = 'sheet',
     anchor,
+    titleLang,
   }: {
     open?: boolean
     title?: string
     onclose?: () => void
     children: Snippet
-    maxHeight?: string
-    /** `popover`: clear scrim (live preview); on iPad a glass popover under `anchor`. */
+    /** `popover`: clear scrim (live preview); phones: half-height sheet; ≥768px: side panel under `anchor`. */
     variant?: 'sheet' | 'popover'
     anchor?: HTMLElement | null
+    titleLang?: string
   } = $props()
 
   function close() {
@@ -29,21 +29,42 @@
   }
 
   const popover = $derived(variant === 'popover')
+  const maxH = $derived(`calc(var(--app-height, 100dvh) * ${popover ? 0.5 : 0.85})`)
 
-  // aria-modal: focus moves in on open and back to the trigger on close. Edge-gated so the
-  // `bind:this` re-run doesn't capture the sheet itself as the restore target.
+  // aria-modal: focus moves in on open; on close it returns to the trigger only if that had a
+  // focus ring. Edge-gated so the `bind:this` re-run doesn't capture the sheet.
   let sheetEl = $state<HTMLElement>()
   let restoreFocus: HTMLElement | null = null
   let wasOpen = false
   $effect(() => {
-    if (open && !wasOpen) restoreFocus = (document.activeElement as HTMLElement) ?? null
+    if (open && !wasOpen) {
+      const active = document.activeElement as HTMLElement | null
+      restoreFocus = active?.matches(':focus-visible') ? active : null
+    }
     if (open) sheetEl?.focus({ preventScroll: true })
-    else if (wasOpen && restoreFocus) {
-      restoreFocus.focus?.()
+    else if (wasOpen) {
+      if (restoreFocus) restoreFocus.focus()
+      else (document.activeElement as HTMLElement | null)?.blur?.()
       restoreFocus = null
     }
     wasOpen = open
   })
+
+  // A real trap: Tab / Shift-Tab wrap inside the sheet (the page behind is `inert`).
+  function trapTab(e: KeyboardEvent) {
+    if (e.key !== 'Tab' || !sheetEl) return
+    const items = [
+      ...sheetEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, textarea, [tabindex="0"]'),
+    ].filter((el) => el.getClientRects().length > 0)
+    if (!items.length) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const at = document.activeElement
+    if (e.shiftKey ? at === first || at === sheetEl : at === last) {
+      e.preventDefault()
+      ;(e.shiftKey ? last : first).focus()
+    }
+  }
 
   // Popover: under the anchor, right edges aligned; measured on open and resize only.
   let popPos = $state<{ top: number; right: number } | null>(null)
@@ -72,11 +93,12 @@
     bind:this={sheetEl}
     class="sheet"
     class:popover
-    style="--max:{maxHeight};{popover && popPos ? `--pop-top:${popPos.top}px;--pop-right:${popPos.right}px` : ''}"
+    style="--max:{maxH};{popover && popPos ? `--pop-top:${popPos.top}px;--pop-right:${popPos.right}px` : ''}"
     role="dialog"
     aria-modal="true"
     aria-label={title}
     tabindex="-1"
+    onkeydown={trapTab}
     in:sheetMotion={{ intro: true, popover }}
     out:sheetMotion={{ intro: false, popover }}
   >
@@ -85,7 +107,7 @@
     </div>
     {#if title}
       <header>
-        <h2>{title}</h2>
+        <h2 lang={titleLang}>{title}</h2>
         <button class="icon-btn close" onclick={close} aria-label="Close">
           <Icon name="x" size="sm" />
         </button>
@@ -119,9 +141,9 @@
     background: var(--paper-raised);
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     box-shadow: var(--shadow-3);
-    padding-bottom: calc(var(--safe-bottom) + var(--sp-2));
-    /* Own layer, so WebKit doesn't repaint the shadow blur every transition frame. */
-    will-change: transform;
+    padding: 0 max(var(--sp-5), var(--safe-right)) calc(var(--safe-bottom) + var(--sp-2))
+      max(var(--sp-5), var(--safe-left));
+    will-change: transform; /* own layer: WebKit won't repaint the shadow blur each frame */
     overscroll-behavior: contain;
     outline: none;
   }
@@ -141,12 +163,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--sp-1) var(--sp-3) var(--sp-3) var(--sp-5);
+    padding: var(--sp-1) 0 var(--sp-3);
   }
   h2 {
     margin: 0;
     font-size: var(--fs-callout);
-    font-weight: 650;
+    font-weight: 600;
   }
   .close {
     /* 32px disc, 44px hit area */
@@ -162,40 +184,60 @@
   }
   .body {
     overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding: 0 var(--sp-5);
   }
 
-  /* iPad: centred card or anchored popover (must follow the base rules). */
-  @media (min-width: 768px) {
+  /* iPad: centred card (after the base rules). iPhone landscape keeps the bottom sheet. */
+  @media (min-width: 768px) and (min-height: 500px) {
     .sheet {
       inset: auto;
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
       width: min(480px, calc(100vw - 96px));
-      max-height: min(82dvh, 760px);
+      max-height: min(calc(var(--app-height, 100dvh) * 0.76), 760px);
       border-radius: var(--r-xl);
       padding-bottom: var(--sp-3);
-    }
-    .sheet.popover {
-      top: var(--pop-top, calc(var(--safe-top) + 76px));
-      right: var(--pop-right, calc(var(--safe-right) + 16px));
-      left: auto;
-      transform: none;
-      transform-origin: top right;
-      width: 360px;
-      max-height: min(calc(100dvh - var(--pop-top, 96px) - var(--safe-bottom) - 16px), 760px);
-      background: var(--glass-bg-strong);
-      -webkit-backdrop-filter: var(--glass-filter);
-      backdrop-filter: var(--glass-filter);
-      box-shadow: var(--glass-shadow);
     }
     .grip-wrap {
       display: none;
     }
     header {
       padding-top: var(--sp-4);
+    }
+  }
+  /* ≥768px wide (iPad, iPhone landscape): the popover is a side panel under the anchor. */
+  @media (min-width: 768px) {
+    .sheet.popover {
+      inset: auto;
+      top: var(--pop-top, calc(var(--safe-top) + 76px));
+      right: var(--pop-right, calc(var(--safe-right) + 16px));
+      transform: none;
+      transform-origin: top right;
+      width: 360px;
+      max-height: min(calc(var(--app-height, 100dvh) - var(--pop-top, 96px) - var(--safe-bottom) - 16px), 760px);
+      border-radius: var(--r-xl);
+      padding: 0 var(--sp-5) var(--sp-3);
+    }
+    .popover .grip-wrap {
+      display: none;
+    }
+    .popover header {
+      padding-top: var(--sp-4);
+    }
+  }
+  @media (min-width: 768px) and (max-height: 499px) {
+    /* Phone landscape: a centred bottom sheet of reading width, not a full-width strip.
+       `translate`, so the slide-in's transform still composes. */
+    .sheet:not(.popover) {
+      left: 50%;
+      right: auto;
+      translate: -50% 0;
+      width: min(560px, 100vw - 2 * var(--sp-8));
+    }
+    .sheet.popover {
+      top: calc(var(--safe-top) + 8px);
+      bottom: calc(var(--safe-bottom) + 8px);
+      max-height: none;
     }
   }
 </style>

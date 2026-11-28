@@ -1,15 +1,17 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  // Drag arms past an 8px (touch) / 4px (mouse) dead-zone and seeks on release; a clean
-  // tap never seeks, it only flashes the thumb.
+  // Drag arms past an 8px (touch) / 4px (mouse) dead-zone and seeks on release; a tap only flashes.
   let {
     fraction = 0,
     sectionLabel = '',
     labelAt,
     onseek,
+    rtl = false,
   }: {
     fraction?: number
     sectionLabel?: string
+    /** Right-to-left page progression (縦書き): the start of the book is at the right. */
+    rtl?: boolean
     /** Chapter title at a book fraction, shown in the drag bubble. */
     labelAt?: (frac: number) => string
     onseek?: (frac: number) => void
@@ -27,12 +29,13 @@
 
   const shown = $derived(scrubbing ? previewFraction : fraction)
   const pct = $derived(Math.round(shown * 100))
-  const previewLabel = $derived(scrubbing && labelAt ? labelAt(previewFraction) : '')
+  // Caption, bubble and aria share one source: the preview while dragging, else the current spot.
+  const label = $derived(scrubbing && labelAt ? labelAt(shown) : sectionLabel)
 
   function fractionFromX(clientX: number): number {
     const r = track?.getBoundingClientRect()
     if (!r || r.width === 0) return fraction
-    return Math.max(0, Math.min(1, (clientX - r.left) / r.width))
+    return Math.max(0, Math.min(1, (rtl ? r.right - clientX : clientX - r.left) / r.width))
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -88,30 +91,22 @@
     if (flashTimer) clearTimeout(flashTimer)
   })
 
-  // Arrows nudge ±1% (±5% with Shift); Home/End jump.
+  // Arrows bubble to the reader (one page per press); Home/End jump.
   function onKeyDown(e: KeyboardEvent) {
-    let next: number | null = null
-    const step = e.shiftKey ? 0.05 : 0.01
-    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = fraction + step
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = fraction - step
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = 1
-    if (next === null) return
-    e.preventDefault()
-    onseek?.(Math.max(0, Math.min(1, next)))
+    if (e.key === 'Home' || e.key === 'End') onseek?.(e.key === 'Home' ? 0 : 1)
   }
 </script>
 
 <!-- Stops the synthesized click reaching the bar's dismiss handler; .hit is the control. -->
 <div class="scrubber" class:active={scrubbing} role="presentation" onclick={(e) => e.stopPropagation()}>
-  <div class="lane">
-    <div bind:this={track} class="track">
-      <div class="fill" class:live={scrubbing} style="width:{shown * 100}%"></div>
+  <div class="lane" dir={rtl ? 'rtl' : 'ltr'}>
+    <div bind:this={track} class="track meter">
+      <div class:live={scrubbing} style="width:{shown * 100}%"></div>
     </div>
-    <div class="thumb" class:show={scrubbing || flashing} style="left:{shown * 100}%"></div>
+    <div class="thumb" class:show={scrubbing || flashing} style="inset-inline-start:{shown * 100}%"></div>
     {#if scrubbing}
-      <div class="bubble glass" style="--x:{shown}">
-        {#if previewLabel}<span class="chap" lang="ja">{previewLabel}</span>{/if}
+      <div class="bubble" style="--x:{shown};--dir:{rtl ? 1 : -1}">
+        {#if label}<span class="chap" lang="ja" dir="auto">{label}</span>{/if}
         <span class="bpct">{pct}%</span>
       </div>
     {/if}
@@ -123,7 +118,7 @@
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}
-      aria-valuetext="{pct}%"
+      aria-valuetext={label ? `${label}, ${pct}%` : `${pct}%`}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
@@ -132,7 +127,7 @@
     ></div>
   </div>
   <div class="ptext">
-    {#if sectionLabel}<span class="sec" lang="ja">{sectionLabel}</span>{/if}
+    {#if label}<span class="sec" lang="ja">{label}</span>{/if}
     <span class="pct">{pct}%</span>
   </div>
 </div>
@@ -140,6 +135,7 @@
 <style>
   .scrubber {
     flex: 1;
+    min-width: 0; /* the chapter caption ellipsizes; it must not widen the track */
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -154,20 +150,12 @@
   .track {
     position: absolute;
     inset: 0;
-    border-radius: var(--r-full);
-    background: var(--line-strong);
-    overflow: hidden;
     transition: transform var(--dur-fast) var(--ease-out);
   }
   .scrubber.active .track {
     transform: scaleY(1.6);
   }
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--dur-base) var(--ease-out);
-  }
-  .fill.live {
+  .track .live {
     transition: none;
   }
 
@@ -176,7 +164,7 @@
     top: 50%;
     width: 14px;
     height: 14px;
-    margin-left: -7px;
+    margin-inline-start: -7px;
     border-radius: 50%;
     background: var(--accent);
     box-shadow:
@@ -187,7 +175,7 @@
     transition:
       opacity var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease-out),
-      left var(--dur-base) var(--ease-out);
+      inset-inline-start var(--dur-base) var(--ease-out);
     pointer-events: none;
   }
   .thumb.show {
@@ -199,7 +187,7 @@
       opacity var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease-out);
   }
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .scrubber:hover .thumb {
       opacity: 1;
       transform: translateY(-50%) scale(0.75);
@@ -210,8 +198,9 @@
     position: absolute;
     bottom: 100%;
     margin-bottom: var(--sp-5);
-    left: clamp(0px, calc(var(--x) * 100%), 100%);
-    translate: calc(var(--x) * -100%) 0;
+    /* Pinned at the thumb, slid back across itself so it stays inside the lane. */
+    inset-inline-start: clamp(0px, calc(var(--x) * 100%), 100%);
+    translate: calc(var(--x) * var(--dir) * 100%) 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -220,7 +209,8 @@
     padding: var(--sp-2) var(--sp-3);
     border-radius: var(--r-md);
     color: var(--ink);
-    background: var(--glass-bg-strong);
+    background: var(--paper-raised);
+    box-shadow: var(--glass-edge), var(--shadow-2);
     pointer-events: none;
     white-space: nowrap;
     animation: t-pop var(--dur-fast) var(--ease-out);
@@ -229,14 +219,13 @@
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-family: var(--font-serif);
     font-size: var(--fs-footnote);
     font-weight: 600;
     color: var(--ink-soft);
   }
   .bpct {
     font-size: var(--fs-callout);
-    font-weight: 650;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .hit {
