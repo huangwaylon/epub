@@ -54,13 +54,13 @@ objects written by their owners.
 | Store | Holds | Key functions | Persisted in |
 |---|---|---|---|
 | `settings` | `settings: ReaderSettings`; `appearance.resolved` (live theme with `'auto'` resolved) | `initSettings`, `updateSettings` | IDB `settings['reader']` (source of truth) + localStorage mirror `tsuzuri:settings` |
-| `library` | `books`, `progress` (by id), `loading`, `importing`, `importError` | `refreshLibrary`, `importFiles`, `deleteBook`, `markOpened` | IDB `books` / `progress`; bytes in OPFS |
+| `library` | `books`, `progress` (by id), `loading`, `importing`, `importError`; `pending` (ids behind an Undo) | `refreshLibrary`, `importFiles`, `trashBook`, `markOpened`, `saveProgress`/`loadProgress` | IDB `books` / `progress`; bytes in OPFS |
 | `catalog` | bundled `entries`, `loaded`, `error`, `jobs` (by id) | `loadCatalog`, `downloadBook`, `downloadAll`, `availableEntries`, `entryStatus` | memory (downloads land in `library`) |
-| `annotations` | `items`: immutable `$state.raw` array for the open book, plus non-reactive lookup maps | `loadAnnotations`, `clearAnnotations`, `isHighlighted`, `highlightAt`, `addHighlightRecord`, `removeHighlightRecord`, `saveAnnotation`, `removeAnnotation` | IDB `annotations` (`byBook`) |
-| `dict` | `state`, `updating`, `progress`, `warming`, `error?` | written by `jp/dictdb.ts` | jpdict-idb's own IndexedDB |
+| `annotations` | `items`: immutable `$state.raw` array for the open book, `bookmarks`, plus lookup maps | `loadAnnotations`, `highlightAt`, `savedRecord` (by CFI, containing, headword), `add`/`removeHighlightRecord`, `restoreAnnotations`, `highlightGroups`, `setHighlightPainter` | IDB `annotations` (`byBook`) |
+| `dict` | `state`, `updating`, `progress`, `warming`, `error?`, `ready` (the lookup gate) | written by `jp/dictdb.ts` | jpdict-idb's own IndexedDB |
 | `nav` | `route`: `{name:'shelf'}` or `{name:'reader', bookId}` | `openReader`, `openShelf`, `rememberRouteForReload`, `validateRestoredRoute`, `loadReader`, `warmReader` | sessionStorage `tsuzuri:route`, only just before a deliberate reload |
 | `pwa` | `needRefresh`, `offlineReady`, `update()` | set by `main.ts` | memory |
-| `toast` | `current` (one at a time) | `showToast`, `actOnToast`, `dismissToast` | memory |
+| `toast` | `current` (one at a time) | `showToast`, `showUndo` (coalescing), `undoFromKeyboard`, `actOnToast`, `dismissToast` | memory |
 
 `refreshLibrary` drops stale results with a generation counter and keeps unchanged books'
 object identity so covers aren't re-decoded.
@@ -72,9 +72,10 @@ object identity so covers aren't re-decoded.
 | Import | Shelf `<input type=file>` → `importFiles` (sequential, refresh after each) → `importEpub` (id = SHA-256, dedupe, bytes ‖ metadata, rollback) | [storage-pwa-ios.md §4](./storage-pwa-ios.md#4-library-import--srcserviceslibraryts) |
 | Bundled books | `loadCatalog()` → **Included books** → `downloadBook` → `downloadEntry` (fetch, SHA-256 must equal the catalog id) → `importEpub` with catalog metadata | [storage-pwa-ios.md §4a](./storage-pwa-ios.md#4a-bundled-books--srcservicescatalogts) |
 | Open | `openReader(id)` + `markOpened` → `Reader` mount → `ReaderController`, highlights seeded before `open(file, progress?.cfi)` | [reader-engine.md §11](./reader-engine.md) |
-| Tap / swipe | `trackGestures` → swipe turns; tap → `extractTextAt` (main) → `lookupAt` (worker) → card + yellow highlight | [reader-engine.md §7–8](./reader-engine.md), [japanese.md](./japanese.md) |
+| Tap / swipe | `trackGestures` → swipe turns; tap → `Reader.onTap` (one pipeline) → `session.define` → `extractTextAt` (main) → `lookupOutcome` (worker) → card + word record (`autoSaveable`) | [reader-engine.md §7–8](./reader-engine.md), [japanese.md](./japanese.md) |
 | Highlight / bookmark | selection → `cfiForSelection` → `addHighlight` (paint first, persist in background, dedupe on CFI); bookmark at the current CFI | [reader-engine.md §9](./reader-engine.md) |
-| Progress | `relocate` → debounced `saveProgress` → `putProgress` (flushed on hide / `pagehide` / destroy) → next open's `lastLocation`; shelf ring reads `progress[id].fraction` | [reader-engine.md §11](./reader-engine.md) |
+| Progress | `relocate` (page-start fraction) → `saveProgress` per relocate after the first user move → next open's `lastLocation`; shelf ring reads `progress[id].fraction` | [reader-engine.md §11](./reader-engine.md) |
+| Delete | `trashBook` / panel delete → removed now, one coalescing Undo toast → book purged on expiry | [storage-pwa-ios.md §4](./storage-pwa-ios.md#4-library-import--srcserviceslibraryts) |
 | App update | SW `onNeedRefresh` → toast **Refresh** → `rememberRouteForReload()` + `updateSW(true)`; the reload reopens the book | [storage-pwa-ios.md §5](./storage-pwa-ios.md#5-pwa--viteconfigts-indexhtml-srcmaints) |
 
 ## 5. File index
@@ -98,12 +99,12 @@ object identity so covers aren't re-decoded.
 | `app.css` | Tokens and palettes ([ui-and-design.md](./ui-and-design.md)). |
 | `stores/*.svelte.ts` | §3. |
 | `lib/library/` | `Shelf`, `BookCover`, `ShelfSettings`. |
-| `lib/reader/` | `Reader`, `defineCard.svelte.ts`, `DictionaryPopup`, `SelectionToolbar`, `AnnotationsPanel`, `TocSheet`, `ReaderSettings`, `ProgressScrubber`. |
-| `lib/components/` | `Sheet`, `Segmented`, `Icon`, `Toast`, `ToastHost`, `LoadingScreen`. |
-| `lib/actions/`, `lib/util/` | `longpress`; `debounce`, `anchoredPosition`, `chromeBand`, `motion`. |
+| `lib/reader/` | `Reader`, `defineCard.svelte.ts` (`DefineSession`), `DictionaryPopup`, `SelectionToolbar`, `AnnotationsPanel`, `TocSheet`, `ReaderSettings`, `ProgressScrubber` (the three sheet bodies load on first open). |
+| `lib/components/` | `Sheet`, `Segmented`, `Icon`, `Toast`, `ToastHost`, `LoadingScreen`, `StateMessage`, `DictProgress`. |
+| `lib/util/` | `anchoredPosition`, `chromeBand`, `motion`, `tapVerb`, `themeOptions`, `pitch`, `lazy`. |
 | `services/types.ts` | Persisted model, `DEFAULT_SETTINGS`, `HIGHLIGHT_HEX` ([storage-pwa-ios.md §1](./storage-pwa-ios.md)). |
 | `services/library.ts`, `services/catalog.ts` | Import / list / remove / supersede; bundled catalog + download. |
 | `services/reader/`, `chapters.ts`, `cfi.ts`, `translation.ts` | Reader engine and its pure helpers ([reader-engine.md](./reader-engine.md)). |
 | `services/viewport.ts`, `services/storage/*` | iOS viewport; IndexedDB, EPUB bytes, Storage API ([storage-pwa-ios.md](./storage-pwa-ios.md)). |
 | `services/jp/*` | Dictionary, lookup worker, extraction ([japanese.md](./japanese.md)). |
-| `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`; the only module the app imports directly), `paginator.js`, `epub.js`, `epubcfi.js`, `overlayer.js`, `vendor/zip.js`, plus unused format modules excluded from the precache. Patches: PDF removed from `view.js`, patches 2–4 in `paginator.js`, the English CFI filter in `epubcfi.js` ([reader-engine.md §1](./reader-engine.md)). |
+| `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`; the only module the app imports directly), `paginator.js`, `epub.js`, `epubcfi.js`, `overlayer.js`, `vendor/zip.js`, plus unused format modules excluded from the precache. Patches 1–11 ([reader-engine.md §1](./reader-engine.md)). |
