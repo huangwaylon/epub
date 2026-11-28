@@ -323,7 +323,9 @@ export class View extends HTMLElement {
         return this.dispatchEvent(new CustomEvent(name, { detail, cancelable }))
     }
     #onRelocate({ reason, range, index, fraction, size }) {
-        const progress = this.#sectionProgress?.getProgress(index, fraction, size) ?? {}
+        // TSUZURI PATCH (9): report the fraction at the START of the page (no `size`);
+        // the app maps atEnd to 1.
+        const progress = this.#sectionProgress?.getProgress(index, fraction) ?? {}
         const tocItem = this.#tocProgress?.getProgress(index, range)
         const pageItem = this.#pageProgress?.getProgress(index, range)
         const cfi = this.getCFI(index, range)

@@ -119,6 +119,8 @@ const getVisibleRange = (doc, start, end, mapRect) => {
         }
         return FILTER_SKIP
     }
+    // TSUZURI PATCH (4): a teardown/section swap can leave a body-less document.
+    if (!doc?.body) return null
     const walker = doc.createTreeWalker(doc.body, filter, { acceptNode })
     const nodes = []
     for (let node = walker.nextNode(); node; node = walker.nextNode())
@@ -343,7 +345,7 @@ class View {
         this.expand()
     }
     setImageSize() {
-        const { width, height, margin } = this.#layout
+        const { width, height } = this.#layout
         const vertical = this.#vertical
         const doc = this.document
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
@@ -352,9 +354,11 @@ class View {
             setStylesImportant(el, {
                 'max-height': vertical
                     ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
-                    : `${height - margin * 2}px`,
+                    // TSUZURI PATCH (7): the layout box is already inset by the
+                    // margin; subtracting it again made images ~18% too small.
+                    : `${height}px`,
                 'max-width': vertical
-                    ? `${width - margin * 2}px`
+                    ? `${width}px`
                     : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
                 'object-fit': 'contain',
                 'page-break-inside': 'avoid',
@@ -364,7 +368,9 @@ class View {
         }
     }
     expand() {
-        const { documentElement } = this.document
+        // TSUZURI PATCH (6): late fonts.ready / observer callbacks after teardown
+        const documentElement = this.document?.documentElement
+        if (!documentElement) return
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
             const otherSide = this.#vertical ? 'width' : 'height'
@@ -420,7 +426,10 @@ class View {
         return this.#overlayer
     }
     destroy() {
-        if (this.document) this.#observer.unobserve(this.document.body)
+        // TSUZURI PATCH (6): `unobserve(document.body)` threw on a body-less document;
+        // also stop any chunked overlayer redraw (PATCH 10).
+        this.#observer.disconnect()
+        this.#overlayer?.dispose?.()
     }
 }
 
@@ -449,6 +458,7 @@ export class Paginator extends HTMLElement {
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
+    #destroyed = false // TSUZURI PATCH (6)
     #scrollBounds
     #touchState
     #touchScrolled
@@ -494,13 +504,18 @@ export class Paginator extends HTMLElement {
                 --_max-width: var(--_max-block-size);
                 --_max-height: calc(var(--_max-inline-size) * var(--_max-column-count-spread));
             }
-            @container (orientation: portrait) {
+            /* TSUZURI PATCH (8): narrow windows get one column too; vertical text
+               never stacks two tiers (both orientations). */
+            @container (orientation: portrait) or (max-width: 819px) {
                 & {
                     --_max-column-count-spread: var(--_max-column-count-portrait);
                 }
                 &.vertical {
                     --_max-column-count-spread: var(--_max-column-count);
                 }
+            }
+            &.vertical {
+                --_max-column-count-spread: 1;
             }
         }
         #background {
@@ -624,7 +639,8 @@ export class Paginator extends HTMLElement {
         })
 
         this.#mediaQueryListener = () => {
-            if (!this.#view) return
+            // TSUZURI PATCH (4)(6): ignore after destroy / while body-less
+            if (this.#destroyed || !this.#view?.document?.body) return
             this.#background.style.background = getBackground(this.#view.document)
         }
         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
@@ -756,10 +772,9 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
-        // TSUZURI PATCH (4): likewise skip a resize between documents (no body yet), which
-        // would otherwise throw in getVisibleRange → createTreeWalker(null).
-        if (!this.#view.document?.body) return
+        // TSUZURI PATCH (4)(6): skip after destroy, and a resize between documents (no
+        // body yet), which would throw in getVisibleRange → createTreeWalker(null).
+        if (this.#destroyed || !this.#view?.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
@@ -951,6 +966,8 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        // TSUZURI PATCH (4)(6): no relocate from a torn-down or body-less view
+        if (!this.#view?.document?.body) return
         const range = this.#getVisibleRange()
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
@@ -971,6 +988,9 @@ export class Paginator extends HTMLElement {
     }
     async #display(promise) {
         const { index, src, anchor, onLoad, select } = await promise
+        // TSUZURI PATCH (4)(6): re-check after every await so a late load can't
+        // assign #view (or scroll) after destroy.
+        if (this.#destroyed) return
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
@@ -987,6 +1007,7 @@ export class Paginator extends HTMLElement {
             }
             const beforeRender = this.#beforeRender.bind(this)
             await view.load(src, afterLoad, beforeRender)
+            if (this.#destroyed) return view.destroy()
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
                     doc: view.document, index,
@@ -995,8 +1016,10 @@ export class Paginator extends HTMLElement {
             }))
             this.#view = view
         }
+        if (!this.#view?.document?.body) return
         await this.scrollToAnchor((typeof anchor === 'function'
             ? anchor(this.#view.document) : anchor) ?? 0, select)
+        if (this.#destroyed) return
         if (hasFocus) this.focusView()
     }
     #canGoToIndex(index) {
@@ -1034,6 +1057,7 @@ export class Paginator extends HTMLElement {
         }
         if (this.atStart) return
         const page = this.page - 1
+        if (page <= 0) return true // TSUZURI PATCH (3): cross without scrolling onto the blank lead page
         return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
     }
     #scrollNext(distance) {
@@ -1046,6 +1070,7 @@ export class Paginator extends HTMLElement {
         if (this.atEnd) return
         const page = this.page + 1
         const pages = this.pages
+        if (page >= pages - 1) return true // TSUZURI PATCH (3): cross without scrolling onto the blank trail page
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
     }
     get atStart() {
@@ -1067,11 +1092,9 @@ export class Paginator extends HTMLElement {
             index: this.#adjacentIndex(dir),
             anchor: prev ? () => 1 : () => 0,
         })
-        // TSUZURI PATCH (3): upstream awaited `wait(100)` if shouldGo || !animated; we
-        // run with `animated` off, so resolve now and, after a section crossing, release
-        // the lock from a timer. The app's next turn arrives > 100ms later (a full slide).
-        if (shouldGo) setTimeout(() => this.#locked = false, 100)
-        else this.#locked = false
+        // TSUZURI PATCH (3): upstream awaited `wait(100)`; reader/turns.ts serialises turns, so
+        // release the lock as soon as the turn lands. Assumes `animated` stays off.
+        this.#locked = false
     }
     prev(distance) {
         return this.#turnPage(-1, distance)
@@ -1113,21 +1136,28 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        // TSUZURI PATCH (4)(6): these callbacks can land after destroy / a section swap.
+        requestAnimationFrame(() => {
+            if (this.#view?.document?.body)
+                this.#background.style.background = getBackground(this.#view.document)
+        })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
     }
     focusView() {
-        this.#view.document.defaultView.focus()
+        this.#view?.document?.defaultView?.focus() // TSUZURI PATCH (6)
     }
     destroy() {
-        this.#observer.unobserve(this)
-        this.#view.destroy()
-        this.#view = null
-        this.sections[this.#index]?.unload?.()
+        // TSUZURI PATCH (6): flag first so in-flight loads/renders bail; disconnect the
+        // observer (observe() was on #container, not `this`); View.destroy() also
+        // disposes the overlayer's chunked redraw (PATCH 10).
+        this.#destroyed = true
+        this.#observer.disconnect()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
+        this.#view?.destroy()
+        this.#view = null
+        this.sections?.[this.#index]?.unload?.()
     }
 }
 

@@ -1,6 +1,31 @@
 const createSVGElement = tag =>
     document.createElementNS('http://www.w3.org/2000/svg', tag)
 
+// TSUZURI PATCH (11): draw from text-node rects only. A range's getClientRects() also
+// returns the border box of every element it fully contains, so a passage spanning a
+// whole <p> painted a bar over that paragraph's entire column box (empty area included).
+// Text inside inserted English (`.tsuzuri-en`, docs/translation.md) is never painted or hit.
+const inEnglish = n => !!n.parentElement?.closest?.('.tsuzuri-en')
+const textRects = range => {
+    const root = range.commonAncestorContainer
+    if (root?.nodeType !== 1) return root && inEnglish(root) ? [] : range.getClientRects()
+    const doc = root.ownerDocument
+    const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
+    const r = doc.createRange()
+    const out = []
+    // Seed at the start text node and stop past the end (not the whole ancestor subtree).
+    const s = range.startContainer
+    for (let n = s.nodeType === 3 ? (walker.currentNode = s) : walker.nextNode(); n; n = walker.nextNode()) {
+        if (range.comparePoint(n, 0) > 0) break
+        if (!range.intersectsNode(n) || inEnglish(n)) continue
+        r.selectNodeContents(n)
+        if (n === range.startContainer) r.setStart(n, range.startOffset)
+        if (n === range.endContainer) r.setEnd(n, range.endOffset)
+        out.push(...r.getClientRects())
+    }
+    return out
+}
+
 export class Overlayer {
     #svg = createSVGElement('svg')
     #map = new Map()
@@ -17,32 +42,53 @@ export class Overlayer {
     add(key, range, draw, options) {
         if (this.#map.has(key)) this.remove(key)
         if (typeof range === 'function') range = range(this.#svg.getRootNode())
-        const rects = range.getClientRects()
+        const rects = textRects(range) // TSUZURI PATCH (11)
         const element = draw(rects, options)
         this.#svg.append(element)
         this.#map.set(key, { range, draw, options, element, rects })
     }
     remove(key) {
         if (!this.#map.has(key)) return
-        this.#svg.removeChild(this.#map.get(key).element)
+        // TSUZURI PATCH (10): the element may be null or detached mid-sweep
+        const el = this.#map.get(key).element
+        if (el?.parentNode === this.#svg) this.#svg.removeChild(el)
         this.#map.delete(key)
     }
+    // TSUZURI PATCH (10): redraw in chunks of 24 (a sync redraw of ~1,000 highlights
+    // was a 160-375ms long task). Every element is detached up front so no stale box
+    // stays painted; entries redraw in insertion order (the app inserts nearest-first,
+    // so the visible page lands in the first chunk). A newer redraw/dispose abandons
+    // the sweep; entries replaced or removed mid-sweep are skipped.
+    #gen = 0
     redraw() {
+        const gen = ++this.#gen
         for (const obj of this.#map.values()) {
-            const { range, draw, options, element } = obj
-            this.#svg.removeChild(element)
-            const rects = range.getClientRects()
-            const el = draw(rects, options)
-            this.#svg.append(el)
-            obj.element = el
-            obj.rects = rects
+            if (obj.element?.parentNode === this.#svg) this.#svg.removeChild(obj.element)
+            obj.element = null
         }
+        const entries = [...this.#map]
+        const step = start => {
+            if (gen !== this.#gen) return
+            for (const [key, obj] of entries.slice(start, start + 24)) {
+                if (this.#map.get(key) !== obj) continue
+                const rects = textRects(obj.range) // TSUZURI PATCH (11)
+                obj.element = obj.draw(rects, obj.options)
+                obj.rects = rects
+                this.#svg.append(obj.element)
+            }
+            if (start + 24 < entries.length) setTimeout(() => step(start + 24), 0)
+        }
+        step(0)
+    }
+    dispose() {
+        this.#gen++
     }
     hitTest({ x, y }) {
         const arr = Array.from(this.#map.entries())
         // loop in reverse to hit more recently added items first
         for (let i = arr.length - 1; i >= 0; i--) {
             const [key, obj] = arr[i]
+            if (!obj.element) continue // TSUZURI PATCH (10): not yet redrawn
             for (const { left, top, right, bottom } of obj.rects)
                 if (top <= y && left <= x && bottom > y && right > x)
                     return [key, obj.range]
