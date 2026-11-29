@@ -233,10 +233,8 @@ nothing is handled twice; a synthetic margin gesture is dispatched on the host).
 
 | Constant | Value |
 | --- | --- |
-| `TAP_MOVE_TOLERANCE` / `TAP_MAX_MS` | 16 px / 700 ms |
-| `SWIPE_MIN_DISTANCE` / `SWIPE_DECIDE_MS` | 45 px / 500 ms |
+| `TAP_MOVE_TOLERANCE` / `TAP_MAX_MS` · `SWIPE_MIN_DISTANCE` / `SWIPE_DECIDE_MS` | 16 px / 700 ms · 45 px / 500 ms |
 | `FLICK_MIN_DISTANCE` / `FLICK_MIN_VELOCITY` / `AXIS_RATIO` | 24 px / 0.4 px/ms / 1.2 |
-| `HIGHLIGHT_DRAW_CHUNK` | 24 |
 
 - Distances use **`screenX/Y`** (the iframe moves under the finger on a turn). `swipeDir`
   is pure and tested.
@@ -377,9 +375,8 @@ is fixed at `var(--app-height, 100dvh)` (not `inset: 0`; [storage-pwa-ios.md §6
 ## 12. How to extend
 
 - **Reader setting:** [development.md §6](development.md#6-adding-a-reader-setting).
-- **Gesture:** extend `trackGestures`, keeping the `isPrimary` guards, screen coordinates,
-  cancel handling and the swipe-vs-tap split (§7). Content-document listeners on that
-  document's signal, host ones on `#ac`. Add a `ReaderCallbacks` entry.
+- **Gesture:** extend `trackGestures` (keep `isPrimary` guards, screen coordinates, cancel
+  handling, the swipe-vs-tap split); listeners on the document's signal or `#ac` (§7).
 - **Reading measure:** `layoutFor` (§5a); keep units and the `max-inline-size`-last order.
 - **Annotation style:** the `draw-annotation` handler (`Overlayer.underline`/`squiggly`
   exist), extend `Annotation` + store.
