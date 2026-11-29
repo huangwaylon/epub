@@ -26,9 +26,10 @@ describe('appearanceCSS', () => {
   })
 
   it('forces the writing mode only when chosen explicitly', () => {
-    expect(css({ writingMode: 'vertical' })).toContain('writing-mode: vertical-rl !important')
-    expect(css({ writingMode: 'horizontal' })).toContain('writing-mode: horizontal-tb !important')
-    expect(css({ writingMode: 'auto' })).not.toMatch(/html \{[^}]*writing-mode/)
+    // On html and body: a book that sets writing-mode on body must not override it.
+    expect(css({ writingMode: 'vertical' })).toContain('html, body { writing-mode: vertical-rl !important; }')
+    expect(css({ writingMode: 'horizontal' })).toContain('html, body { writing-mode: horizontal-tb !important; }')
+    expect(css({ writingMode: 'auto' })).not.toMatch(/(^|\s)html(, body)? \{[^}]*writing-mode/)
   })
 
   it('applies font family, scale and line height', () => {

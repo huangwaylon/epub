@@ -29,7 +29,7 @@ export function friendlyOpenError(err: unknown): { title: string; body: string }
   const [title, body] =
     err instanceof ImportError && err.code === 'empty'
       ? ['This book has no pages', 'The EPUB doesn’t contain any readable chapters.']
-      : err instanceof ImportError || /End of central directory|File type not supported/i.test(msg)
+      : err instanceof ImportError || /End of central directory|Not an EPUB/i.test(msg) // makeBook's (PATCH 14) message
         ? ['This book can’t be opened', 'The file may be damaged or DRM-protected. Try importing it again from the original source.']
         : /no longer on this device|not found/i.test(msg)
           ? ['This book’s file is missing', 'Its data may have been cleared from this device. Import the EPUB again to keep reading.']

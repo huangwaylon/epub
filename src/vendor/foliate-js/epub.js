@@ -108,13 +108,19 @@ const resolveURL = (url, relativeTo) => {
 
 // TSUZURI PATCH (13): a content document is a same-origin blob, so a book's script would
 // get the app's storage. The iframe keeps `allow-scripts` (WebKit needs it for listeners
-// attached from the parent), so (X)HTML gets a CSP <meta> first in <head>, ahead of any
-// <link>/<style>: no script, frame or object, and only blob:/data: subresources (no
-// network). SVG ignores a meta CSP, so its scripts, handlers and remote URLs are stripped
-// instead. XSLT processing instructions go too (a transform's result would replace the
-// CSP'd document). `routeType` sends every document-capable type (a `;charset` parameter,
-// any other XML) through this path, and `inertType` turns any unsanitised blob that could
-// render as a document into text/plain.
+// attached from the parent), so every document `sandboxContent` returns is XHTML/HTML
+// with a CSP <meta> first in <head>, ahead of any <link>/<style>: no script, frame or
+// object, and only blob:/data: subresources (no fetch from the network; a link can still
+// navigate, see `#handleLinks`). <script> elements, <meta http-equiv=refresh> and every
+// `xml-stylesheet` instruction that isn't `type="text/css"` (a transform's result would
+// replace the CSP'd document) are removed. A spine SVG is wrapped in a CSP'd XHTML page
+// (a meta CSP inside SVG is ignored; the wrapper also gives it a <body>); an XHTML/XML
+// document whose root isn't XHTML <html> (SVG, MathML, a foreign namespace: a meta there
+// is no CSP) is served inert. An SVG loaded as a resource (an <img>, a CSS image: image
+// mode, no script) only loses handlers, `javascript:` and remote URLs. `routeType` sends
+// every document-capable type (a `;charset` parameter, any other XML) through this path,
+// and `inertType` turns any unsanitised blob that could render as a document into
+// text/plain.
 export const routeType = type => {
     const t = String(type ?? '').split(';')[0].trim().toLowerCase()
     return t === MIME.XHTML || (t !== MIME.SVG && /[/+]xml$/.test(t)) ? MIME.XHTML : t
@@ -123,28 +129,53 @@ export const inertType = type => !type || /html|xml|svg|xsl/i.test(type) ? 'text
 const CONTENT_CSP = "script-src 'none'; object-src 'none'; frame-src 'none'; "
     + "default-src blob: data:; img-src blob: data:; font-src blob: data:; "
     + "media-src blob: data:; style-src blob: data: 'unsafe-inline'"
-const sandboxContent = (doc, mediaType) => {
+// an `xml-stylesheet` instruction's data names exactly one type, and it is CSS. Keep the
+// "exactly one": it also defeats a `type='text/css'` hidden in the href beside a real XSL
+// type. A PI whose only `type` text sits inside the href is kept, which is safe: WebKit
+// treats a missing type as CSS, never XSLT. A genuinely typeless PI (legal, and CSS to
+// WebKit) is dropped: that costs only its styling, never safety.
+export const isCssStylesheetPI = data => {
+    const types = [...String(data ?? '').matchAll(/(?:^|\s)type\s*=\s*(["'])(.*?)\1/g)]
+    return types.length === 1 && types[0][2].toLowerCase() === 'text/css'
+}
+export const dropStylesheetPIs = doc => {
+    for (const node of [...doc.childNodes]) if (node.nodeType === 7 // PROCESSING_INSTRUCTION
+        && node.target === 'xml-stylesheet' && !isCssStylesheetPI(node.data)) node.remove()
+}
+// a value that would run script once whitespace / control characters are ignored
+// (`java&#9;script:`, an <animate values="x;javascript:…">)
+const isScriptURL = value => /javascript:/i.test(value.replace(/[\s\x00-\x1f]/g, ''))
+// Returns the document to serve, or `null` to serve the source inert (text/plain).
+export const sandboxContent = (doc, mediaType, isSpine) => {
     // Also covers a <script> placed before <head>, which would run ahead of the meta.
     for (const el of doc.querySelectorAll('script')) el.remove()
-    for (const pi of [...doc.childNodes]) if (pi instanceof ProcessingInstruction
-        && pi.target === 'xml-stylesheet' && /xsl/i.test(pi.data)) pi.remove()
+    dropStylesheetPIs(doc)
+    for (const el of doc.querySelectorAll('meta'))
+        if (/^\s*refresh\s*$/i.test(el.getAttribute('http-equiv') ?? '')) el.remove()
     if (mediaType === MIME.SVG) {
-        for (const el of doc.querySelectorAll('iframe, object, embed')) el.remove()
-        for (const el of doc.querySelectorAll('*')) for (const { name, value } of [...el.attributes])
-            if (/^on/i.test(name) || /^\s*javascript:/i.test(value)
-                || (/(^|:)(href|src)$/i.test(name) && /^\s*(\w+:)?\/\//.test(value)))
-                el.removeAttribute(name)
-        return
+        if (!isSpine) {
+            for (const el of doc.querySelectorAll('iframe, object, embed')) el.remove()
+            for (const el of doc.querySelectorAll('*')) for (const { name, value } of [...el.attributes])
+                if (/^on/i.test(name) || isScriptURL(value)
+                    || (/(^|:)(href|src)$/i.test(name) && /^\s*(\w+:)?\/\//.test(value)))
+                    el.removeAttribute(name)
+            return doc
+        }
+        const page = doc.implementation.createDocument(NS.XHTML, 'html', null)
+        const body = page.createElementNS(NS.XHTML, 'body')
+        if (doc.documentElement) body.append(page.importNode(doc.documentElement, true))
+        page.documentElement.append(page.createElementNS(NS.XHTML, 'head'), body)
+        doc = page
     }
     const root = doc.documentElement
-    if (!root) return
-    const ns = root.namespaceURI
-    let head = doc.head ?? root.querySelector(':scope > head')
-    if (!head) head = root.insertBefore(doc.createElementNS(ns, 'head'), root.firstChild)
-    const meta = doc.createElementNS(ns, 'meta')
+    if (root?.namespaceURI !== NS.XHTML || root.localName !== 'html') return null
+    let head = [...root.children].find(el => el.namespaceURI === NS.XHTML && el.localName === 'head')
+    if (!head) head = root.insertBefore(doc.createElementNS(NS.XHTML, 'head'), root.firstChild)
+    const meta = doc.createElementNS(NS.XHTML, 'meta')
     meta.setAttribute('http-equiv', 'Content-Security-Policy')
     meta.setAttribute('content', CONTENT_CSP)
     head.insertBefore(meta, head.firstChild)
+    return doc
 }
 
 const isExternal = uri => /^(?!blob)\w+:/i.test(uri)
@@ -867,6 +898,7 @@ class Loader {
             // replace hrefs in XML processing instructions
             // this is mainly for SVGs that use xml-stylesheet
             if ([MIME.XHTML, MIME.SVG].includes(item.mediaType)) {
+                dropStylesheetPIs(doc) // TSUZURI PATCH (13): before an XSLT href is loaded
                 let child = doc.firstChild
                 while (child instanceof ProcessingInstruction) {
                     if (child.data) {
@@ -902,9 +934,15 @@ class Loader {
             for (const el of doc.querySelectorAll('[style]'))
                 el.setAttribute('style',
                     await this.replaceCSS(el.getAttribute('style'), href, parents))
-            sandboxContent(doc, item.mediaType) // TSUZURI PATCH (13)
-            const result = new XMLSerializer().serializeToString(doc)
-            return this.createURL(href, result, item.mediaType, parent)
+            // TSUZURI PATCH (13): a spine SVG comes back wrapped in XHTML; `null` is inert.
+            // Known gap, both directions: the blob is cached per href, so an SVG that is both
+            // a spine item and a resource is reused in whichever form loaded first. Resource
+            // first: the spine page gets the unwrapped, resource-sanitised SVG. Spine first:
+            // an <img> of it gets the XHTML wrapper and shows broken while the section is held.
+            const safe = sandboxContent(doc, item.mediaType, !parents.length)
+            if (!safe) return this.createURL(href, str, 'text/plain', parent)
+            const result = new XMLSerializer().serializeToString(safe)
+            return this.createURL(href, result, safe === doc ? item.mediaType : MIME.XHTML, parent)
         }
 
         const result = mediaType === MIME.CSS

@@ -35,13 +35,11 @@ export class HighlightPainter {
     await this.#view.deleteAnnotation({ value: cfi })
   }
 
-  /** Replace the set. Call before `open()`: each section then draws its own share on
-   *  `create-overlay`. After open it redraws only the loaded section(s). */
+  /** Seed the set before `open()`: each section then draws its own share on
+   *  `create-overlay`. (It paints nothing itself; after open use `add` / `remove`.) */
   set(cfis: Iterable<string>): void {
     this.#highlights = new Set(cfis)
     this.#index.clear()
-    const loaded = this.loadedIndices()
-    if (loaded.size) this.drawSections(loaded)
   }
 
   cancel(): void {

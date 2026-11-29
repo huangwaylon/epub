@@ -265,6 +265,16 @@ describe('importFailure', () => {
   })
 })
 
+describe('friendlyOpenError', () => {
+  it('sorts a shelved non-EPUB (makeBook PATCH 14) as unopenable, not retryable', async () => {
+    const lib = await import('./library')
+    // makeBook's message is pinned in vendor/foliate-js/view.test.ts.
+    expect(lib.friendlyOpenError(new Error('Not an EPUB')).title).toBe('This book can’t be opened')
+    expect(lib.friendlyOpenError(new Error('End of central directory record not found')).title).toBe('This book can’t be opened')
+    expect(lib.friendlyOpenError(new Error('boom')).title).toBe('Couldn’t open this book')
+  })
+})
+
 describe('import toasts', () => {
   it('names up to three failed files, then +N more', async () => {
     vi.stubGlobal('navigator', {})

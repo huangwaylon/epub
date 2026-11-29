@@ -328,7 +328,7 @@ Only the jpdict-idb `words` series is used; glosses are English (`lang` defaults
 | `isDictReady()` | `state === 'ok'`, else `getDb()` + `words.state`. Never throws; not the lookup gate (`dict.ready`). |
 | `downloadDictionary(lang)` | Every caller shares one promise, because jpdict-idb silently ignores an overlapping `updateWithRetry`. A call while a retry is queued re-issues it with `updateNow: true`. `OfflineError` or a scheduled retry keeps the promise pending with `error` set; a permanent error or `AbortError` rejects. Completion calls `clearLookupCache()`. |
 | `cacheIpadic()` | `cache.add`s each `ipadicUrls()` entry missing from `IPADIC_CACHE`. `false` if any failed or there is no Cache API (non-secure LAN origin). |
-| `downloadAndWarmDictionary(lang)` | The UI's download entry: download → `cacheIpadic` → `warmupLookup()`, `warming` set until kuromoji is built. |
+| `downloadAndCacheDictionary(lang)` | The UI's download entry: download → `cacheIpadic`, `warming` (the `'preparing'` phase) set while IPADIC is cached. It never warms the lookup worker: the open Reader's `$effect` does on `dict.ready` (never the Shelf). |
 
 `DictStatus { state: 'init'|'empty'|'ok'|'unavailable', updating, progress, warming, error? }`;
 a module `retrying` flag keeps `updating` true through the `'idle'` jpdict-idb reports between
@@ -340,7 +340,8 @@ a failed attempt and its retry. The `dict` store mirrors it and adds **`ready = 
 `'unavailable'`, else `'missing'`; first match wins. `DictProgress` (`lib/components`;
 `compact` in the card) renders every phase (meter, **Download** / **Try again** / **Retry
 now**, `dict.error`) and is the only download button: the shelf Settings row (`ShelfSettings`
-calls `getDb()` on mount) and the card, whose `ondownload` downloads then re-runs the lookup.
+calls `getDb()` on mount) and the card (`DictProgress compact`); the card's `DefineSession` re-runs
+a pending lookup once `dict.ready` turns true.
 `main.ts` deletes the obsolete `kuromoji-ipadic` cache and, 4 s after start when online, calls
 `cacheIpadic()` if `isDictReady()`.
 
@@ -354,7 +355,7 @@ change bumps `TRIM_VERSION`; if the shard bytes change, rename the cache (`vite.
 
 ## 8. Card (`DictionaryPopup.svelte`)
 
-Props `{session, onsave, onremove, ondownload}`; the `DefineSession` (lookup, CFI, auto-save,
+Props `{session, onsave, onremove}`; the `DefineSession` (lookup, CFI, auto-save,
 Translation) is [reader-engine.md §8](reader-engine.md), placement §11. Hidden until
 placed; a polite live line.
 

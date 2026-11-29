@@ -56,9 +56,9 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
   const theme = t.theme || s.theme
   const scheme = theme === 'dark' ? 'dark' : 'light'
 
-  let wm = ''
-  if (s.writingMode === 'vertical') wm = 'writing-mode: vertical-rl !important;'
-  else if (s.writingMode === 'horizontal') wm = 'writing-mode: horizontal-tb !important;'
+  // A forced mode goes on body too: a book may declare its own there (and foliate and
+  // the controller read the axis from body).
+  const wm = s.writingMode === 'vertical' ? 'vertical-rl' : s.writingMode === 'horizontal' ? 'horizontal-tb' : ''
 
   // English (docs/translation.md): hidden unless show-all is on. Set apart by face, size,
   // colour and spacing only — a border-inline-start would be a stray dash atop each
@@ -93,8 +93,8 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
       color-scheme: ${scheme};
       font-size: ${Math.round(s.fontScale * 100)}%;
       -webkit-text-size-adjust: none;
-      ${wm}
     }
+    ${wm ? `html, body { writing-mode: ${wm} !important; }` : ''}
     body {
       color: ${t.ink};
       background: transparent !important;

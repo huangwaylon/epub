@@ -289,9 +289,11 @@ const nodeToParts = (node, offset, filter) => {
 // docs/translation.md) is invisible to CFIs, so positions equal the untranslated book's and
 // survive translation edits. It is the default filter of `fromRange`/`toRange` (the only
 // content-document entry points view.js/epub.js use). A boundary inside a rejected element
-// moves out of it by direction: a range start (or a collapsed point) to the first text after
-// the element, an end to the last text before it; each falls back to the other side, then
-// to the element's position in its parent. Documents from older builds, which wrapped the
+// moves out of it by direction: a range start to the first text after the element, an end
+// to the last text before it; each falls back to the other side, then to the element's
+// position in its parent. A range wholly inside one element (a collapsed point, a page of
+// only English) becomes one point at the text before it, so resuming there lands at worst
+// a page early and never skips the English. Documents from older builds, which wrapped the
 // Japanese in `.tsuzuri-ja` and saved CFIs counting the English, are left unfiltered.
 const TSUZURI_EN = /(^|\s)tsuzuri-en(\s|$)/
 export const tsuzuriFilter = node =>
@@ -350,10 +352,12 @@ export const fromRange = (range, filter = tsuzuriFilter) => {
     let { startContainer, startOffset, endContainer, endOffset } = range
     const rs = filter ? rejectedAncestor(startContainer, filter) : null
     const re = filter ? rejectedAncestor(endContainer, filter) : null
-    if (rs) [startContainer, startOffset] = outOfRejected(rs, filter, true)
-    if (re) [endContainer, endOffset] = re === rs
-        // wholly inside one element: one point, not an inverted range
-        ? [startContainer, startOffset] : outOfRejected(re, filter, false)
+    if (rs && rs === re) [startContainer, startOffset] = [endContainer, endOffset] =
+        outOfRejected(rs, filter, false)
+    else {
+        if (rs) [startContainer, startOffset] = outOfRejected(rs, filter, true)
+        if (re) [endContainer, endOffset] = outOfRejected(re, filter, false)
+    }
     const start = nodeToParts(startContainer, startOffset, filter)
     if (range.collapsed) return toString([start])
     const end = nodeToParts(endContainer, endOffset, filter)
