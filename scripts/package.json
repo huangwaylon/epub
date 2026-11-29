@@ -1,0 +1,9 @@
+{
+  "name": "tsuzuri-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Local-only deps of the generator scripts (gen-icons, make-test-epub, books/build); not installed in CI. `npm --prefix scripts install`.",
+  "dependencies": {
+    "sharp": "^0.35.2"
+  }
+}

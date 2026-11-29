@@ -2,7 +2,7 @@
 // (splash) screens into public/splash/ — rewriting their <link> tags in index.html
 // between the `splash:start` / `splash:end` markers.
 // Run with: node scripts/gen-icons.mjs
-import sharp from 'sharp'
+import sharp from 'sharp' // scripts/node_modules: `npm --prefix scripts install`
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'

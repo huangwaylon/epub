@@ -1,10 +1,14 @@
 # Deployment & CI — GitHub Pages
 
 Tsuzuri is a static, backend-free PWA served by GitHub Pages at
-**https://huangwaylon.github.io/epub/**. Every push to `main` (or a manual
-`workflow_dispatch`) builds and deploys it through `.github/workflows/deploy.yml`. CI only
-builds: it does not run `npm run check` or `npm test`; run those locally
-([development.md](./development.md)).
+**https://huangwaylon.github.io/epub/**. A push to `main` (or a manual `workflow_dispatch`)
+type-checks, tests, builds and deploys it through `.github/workflows/deploy.yml`; a failing
+check or test stops the deploy.
+
+Pushes that touch only `docs/**`, `**/*.md`, `.claude/**` or `books/**` don't deploy (each
+deploy changes the precache, so every user would see the update toast). `books/` is the
+bundled books' *source*; what ships is the generated `public/books/`, so commit that with any
+`books/` change (`npm run books:build`). Use `workflow_dispatch` to redeploy by hand.
 
 ## 1. Workflow (`deploy.yml`)
 
@@ -12,15 +16,11 @@ Permissions `contents: read`, `pages: write`, `id-token: write`. Concurrency gro
 with `cancel-in-progress: false`.
 
 **`build`** (ubuntu-latest):
-1. `actions/checkout@v4`, `actions/setup-node@v4` (Node 24, `cache: npm`). Node 24 ships npm 11;
-   npm 10's fresh resolve crashes on this tree (`Cannot read properties of null (reading 'edgesOut')`).
-2. Install without `sharp` (§3), with `NODE_ENV: development`:
-   ```sh
-   npm pkg delete devDependencies.sharp
-   rm -f package-lock.json
-   npm install --include=dev --no-audit --no-fund
-   ```
-3. Check that `node_modules/.bin/vite` exists (a clear error instead of `vite: not found`).
+Actions are pinned by commit SHA (the tag in a trailing comment).
+1. `actions/checkout@v4`, `actions/setup-node@v4` (Node 24 / npm 11, `cache: npm`).
+2. `npm ci`: exactly the versions in `package-lock.json`, the ones tested locally.
+3. `npm run check`, then `npm test` (the segmentation golden test builds its own dictionary; no
+   staging needed).
 4. `npm run build`; `prebuild` runs `scripts/copy-kuromoji-dict.mjs` to stage the IPADIC shards
    into `public/kuromoji/dict/`.
 5. `actions/configure-pages@v5` with `enablement: true` (sets the Pages source to GitHub
@@ -50,16 +50,18 @@ the dict and `catalog.ts`'s `bookUrl` for bundled books).
 ## 3. `sharp` is local-only
 
 `sharp` is used only by `scripts/gen-icons.mjs`, `scripts/make-test-epub.mjs` and
-`scripts/books/build.mjs`, never by `vite build`. Installing it in CI crashes npm ("Exit
-handler never called!") on its native `@img/*` packages, so CI deletes it and resolves fresh
-without the lockfile. As a result:
+`scripts/books/build.mjs`, never by `vite build`. Installing it in CI crashed npm ("Exit
+handler never called!") on its native `@img/*` packages, so it lives in its own
+`scripts/package.json` (+ lock), outside the root lockfile: `npm --prefix scripts install`
+locally; Node resolves `sharp` from `scripts/node_modules` for every script under `scripts/`.
+(Not `optionalDependencies`/`--omit=optional`: that would also drop rolldown's native
+bindings.) As a result:
 - Regenerate icons, launch screens, the bundled books and the test EPUB locally and commit the
   outputs (`public/icons/`, `public/splash/`, `public/books/`, `test-books/`, the splash block
   in `index.html`).
-- CI doesn't install from `package-lock.json`; the lockfile only serves local installs. Keep
-  its `resolved` URLs on `registry.npmjs.org` (npm substitutes the configured registry at
-  install time).
-- A new dependency with heavy native optional deps may need the same treatment.
+- Keep both lockfiles' `resolved` URLs on `registry.npmjs.org`: npm swaps only that host for
+  the configured registry, so a lock written through a private mirror fails `npm ci` in CI.
+  After an install through a mirror, rewrite its hosts back to `registry.npmjs.org`.
 
 ## 4. What ships (`dist/`)
 
@@ -69,7 +71,7 @@ without the lockfile. As a result:
   (~4.2 MB; **not** precached, fetched `NetworkOnly` when the user downloads one).
 - `kuromoji/dict/*.dat.gz` (11 files, ~11.9 MB). **Not** precached; runtime-cached in
   `kuromoji-ipadic-v2` on first use.
-- The precache is about 38 entries / ~640 KiB (`vite build` prints the exact figure). Precache
+- The precache is about 37 entries / ~640 KiB (`vite build` prints the exact figure). Precache
   and runtime-cache rules: [storage-pwa-ios.md §5](./storage-pwa-ios.md#5-pwa--viteconfigts-indexhtml-srcmaints).
 
 Not shipped: `test-books/`, JMdict (downloaded on demand into IndexedDB), and user books

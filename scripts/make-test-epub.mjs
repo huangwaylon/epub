@@ -3,7 +3,7 @@
 // dictionary (text deliberately includes conjugated verbs & adjectives).
 // Output: test-books/tsuki-to-neko.epub
 import { zipSync, strToU8 } from 'fflate'
-import sharp from 'sharp'
+import sharp from 'sharp' // scripts/node_modules: `npm --prefix scripts install`
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'

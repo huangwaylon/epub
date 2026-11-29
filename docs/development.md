@@ -6,8 +6,9 @@ Setup, scripts, tests, and verification in a browser and on a device. CI and Git
 ## 1. Setup
 
 - Node `^20.19 || >=22.12` (Vite 8's floor; CI uses Node 24), ESM throughout. `npm install`.
-- `sharp` is a local-only devDependency for the generator scripts; CI deletes it before
-  installing ([deployment.md §3](deployment.md#3-sharp-is-local-only)).
+- `sharp` (the generator scripts' only extra dependency) lives in `scripts/package.json`, outside
+  the root lockfile: `npm --prefix scripts install` before running a generator. CI never
+  installs it ([deployment.md §3](deployment.md#3-sharp-is-local-only)).
 - `scripts/e2e/` drives a local Google Chrome through `puppeteer-core` (path overridable with
   `CHROME=`).
 
@@ -26,7 +27,7 @@ Setup, scripts, tests, and verification in a browser and on a device. CI and Git
 `*.dat.gz`) into `public/kuromoji/dict/` (gitignored; skipped while its `.staged.json` stamp is
 current; [japanese.md §5](japanese.md#5-segmentation--kuromoji-memory)).
 
-Generators (dev-only, `sharp`):
+Generators (dev-only, `sharp` from `scripts/node_modules`; `npm --prefix scripts install` once):
 
 - `node scripts/make-test-epub.mjs` → `test-books/tsuki-to-neko.epub` 「月と猫」: vertical-rl,
   rtl-spine EPUB3 with ruby, conjugations (登った, 食べてみたい, 美しかった, 歩いて, 行こう,
@@ -100,7 +101,7 @@ advances vertical-rl), `realTap`/`realSwipe` (CDP touch), `location`, `logs`, `s
 
 | Script | Checks |
 | --- | --- |
-| `shelf.mjs` (after `npm run build`; `dev` needs `PWA_DEV=1`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`); on iPad: download a bundled book (throttled), open, delete (available again once the Undo window ends), a failed download with the server stopped, **Download all** timing. |
+| `shelf.mjs` (after `npm run build`; serves `dist/`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`; the shelf must not load foliate); on iPad: download a bundled book (throttled), open, delete (available again once the Undo window ends), a failed download with the server stopped, **Download all** timing. A step that throws is a FAIL and skips the rest. |
 | `english.mjs [ipad\|iphone\|desktop]` | Show-all and the languages button keep the page, the card's Translation (`t`, also after Tab-focus; `e` from an open card), the sideways hint, the dictionary download from a card, both writing modes; `/tmp/en-<device>-<mode>-<step>.png`. |
 | `perf.mjs [device …]` | A long chapter at 4× CPU throttle (load, turns, show-all long tasks, heap) at `ipad-1194` and `ipad` by default; fails on an unhandled rejection. |
 
