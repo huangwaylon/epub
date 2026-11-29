@@ -259,11 +259,21 @@ function resolveGlyph(doc: Document, x: number, y: number): GlyphHit | null {
 export function extractTextAt(doc: Document, x: number, y: number): Extracted | null {
   const hit = resolveGlyph(doc, x, y)
   if (!hit) return null
-  const tapNode = hit.node
+  let tapNode = hit.node
   let tapOffset = hit.offset
-  // An opening bracket is a near miss for the word it opens (「猫」 tapped on 「 → 猫).
-  if (OPENING.includes(tapNode.data.charAt(tapOffset)) && WORD_CHAR.test(tapNode.data.charAt(tapOffset + 1)))
-    tapOffset++
+  // An opening bracket is a near miss for the word it opens (「猫」 tapped on 「 → 猫), also when
+  // the word starts the next text node (「<ruby>私<rt>…</rt></ruby>」).
+  if (OPENING.includes(tapNode.data.charAt(tapOffset))) {
+    if (tapOffset < tapNode.data.length - 1) {
+      if (WORD_CHAR.test(tapNode.data.charAt(tapOffset + 1))) tapOffset++
+    } else {
+      const next = siblingText(doc, tapNode, 'next')
+      if (next && WORD_CHAR.test(next.data.charAt(0)) && !breakBetween(doc, tapNode, next)) {
+        tapNode = next
+        tapOffset = 0
+      }
+    }
+  }
   if (!WORD_CHAR.test(tapNode.data.charAt(tapOffset))) return null
 
   const walker = textWalker(doc)

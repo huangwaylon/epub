@@ -91,7 +91,8 @@ handling depends on some taps missing every glyph.
   CJK Compatibility (U+F900–FAFF). Keep the `\u` escapes (U+F900 looks like U+8C48). Astral
   CJK is out of scope.
 - A tap on an opening bracket (`OPENING`: 「『（〈《【〔“) followed by a word char resolves to
-  the word it opens.
+  the word it opens, also when that word starts the next text node with no line break
+  between (「<ruby>私<rt>わたし</rt></ruby>」).
 - The run takes up to `MAX_BEFORE = 12` word chars before the tap and `MAX_AFTER = 16` from
   it, over a text-only TreeWalker that rejects `<rt>`/`<rp>` and English (`textWalker`).
 - It stops at any non-word character and at a line break (`breakBetween`): different nearest
@@ -119,10 +120,12 @@ handling depends on some taps missing every glyph.
 4. **Token path:** `matchAt` from the tapped token's start, spanning the tap, with the
    token's length and the following token ends as bounds. **Compound lookback:** each earlier
    token start (nearest first) is probed too while the window stays ≤ `MAX_WINDOW = 12` and no
-   hiragana lies between it and the tapped token, for exactly one length ending at the tapped
-   token's end (保護|者, 私|たち, 何|度). Leftmost is checked first; an earlier start wins only
-   with an undeinflected entry (勉強|した stays する) that, when the tapped token is all
-   hiragana, is a noun or pronoun (私|たち; not 今日|は read こんにちは).
+   hiragana lies between it and the tapped token, reaching at least the tapped token's end and
+   bounded by the same later token ends as the main probe (保護|者, 私|たち, 何|度|も, 二|十|歳).
+   An earlier start counts only with an undeinflected entry (勉強|した stays する) that, when
+   the tapped token is all hiragana, is a noun or pronoun (私|たち; not 今日|は read こんにちは).
+   Of the token-path matches the longest wins, the leftmost on a tie (二十歳 tapped on 十 is
+   二十歳, not 二十).
 5. **Greedy fallback** (not ready, or the token path found nothing): every start up to
    `MAX_WINDOW` back is probed concurrently; the leftmost match spanning the tap wins (決 or 心
    in 決心 → 決心). Inside an all-hiragana token only the token start or earlier and the tapped
@@ -130,8 +133,10 @@ handling depends on some taps missing every glyph.
 
 Each probe gets a context: `ruby` rebased onto its window, and `glued` (false at the text
 start and for a kanji/katakana char right after hiragana, i.e. a word after a particle). One
-query cache per tap memoises `getWords(term, {matchType: 'exact', limit: 8})` promises, so
-parallel probes share reads; a rejected read is `[]`.
+query cache per tap memoises `getWords(term, {matchType: 'exact', limit: Infinity})`
+promises, so parallel probes share reads; a rejected read is `[]`. Never cap `getWords`:
+jpdict-idb reads and sorts every match regardless, and a cap applied before `candidateMatches`
+drops the verb a kana conjugation needs (かいた: 書く is ninth of the かく records).
 
 ### `matchAt`
 
@@ -149,7 +154,9 @@ parallel probes share reads; a rejected read is `[]`.
   `MAX_ENTRIES = 6`).
 - **Ruby filter:** an entry fits if a matched reading contains (in hiragana) every `rt` inside
   the match (that reading is shown); non-fitting entries drop only if one fits (空 read そら
-  drops から; 本気 read マジ fits nothing and changes nothing).
+  drops から; 本気 read マジ fits nothing and changes nothing). On a deinflected kuru/suru
+  candidate an `rt` of き/こ/く (し/さ/せ) also fits: it reads the conjugated stem (来(き)た is
+  来る "past", not the interjection 来た).
 
 **Boundary rule** (token path): a length past the tapped token must end on a token boundary
 and some entry must `canStretch`:
@@ -162,6 +169,9 @@ and some entry must `canStretch`:
   kana if common, on a kanji spelling not usually kana (眉をひそめる; not 彼の), or a kana
   functional word that is not a bare `exp` (よう|な; not その|こと). From a one-hiragana token,
   only functional words (の|か, ん|だ; not 鷹 for た|か).
+- **Greeting tail:** never stretches when the part past the token is one particle
+  (は が を に へ も で と) and every matched sense is `int`/`exp` (今日|は → 今日, not
+  こんにちは; 今晩|は). Kuromoji POS isn't shipped, so the tail kana stands in for it.
 
 **Overrun:** the longest conjugation past the token that failed `canStretch` still wins if the
 match found doesn't cover the token, or nothing is found (まとわりつい|て → まとわりつく, not 的).
@@ -173,8 +183,9 @@ auxiliary た has none), a `rK`/`sK`/`iK`/`oK` kanji or `rk` kana hit, or every 
 `arch`/`obs`. A Kansai/humble parse is never common. Rare entries rank lower; never dropped.
 
 **Ranking** (`sortRanked`), one stable comparator; ties keep jpdict's order: fits (not a bare
-affix unless it attaches: 〜ていく → 行く before 幾) → common before rare → surface within the
-token, deinflected past it (勉強\|し\|た → する "past") → main spelling (書 → しょ before ふみ;
+affix unless it attaches: 〜ていく → 行く before 幾) → common before rare → an undeinflected
+kanji hit, the window as written (手\|に\|入れる → 手に入れる, not the potential of 手に入る) →
+surface within the token, deinflected past it (勉強\|し\|た → する "past") → main spelling (書 → しょ before ふみ;
 the auxiliary た before 他) → fewest deinflection steps (主張\|できなくて → できる) → attaches
 (`glued` and grammatical, or a suffix as written: 泰子\|さん → さん, 彼女達 → 達). Pinned by
 `lookup.test.ts` + `lookup.golden.json` (real kuromoji boundaries over real JMdict records);
@@ -192,8 +203,9 @@ with `match`.
   headword === reading`; `pitch` = that reading's downstep (omitted when every matched sense is
   prt/aux/aux-v/aux-adj/cop/conj).
 - `grammar`: the primary (first matched) sense has a `NOT_VOCAB` code (prt, aux, aux-v,
-  aux-adj, cop, conj, suf, pref, n-suf, pn, adj-pn, int, vs-i; plus `exp` on a kana hit:
-  かもしれない), or any matched sense is `aux-v` (居る for 〜ている). `phrase`: every matched
+  aux-adj, cop, conj, suf, pref, n-suf, pn, adj-pn, int, vs-i; plus `exp` on a kana hit with
+  no `adj-i` matched sense: かもしれない, ようになる, but しょうがない and たまらない are
+  vocabulary), or any matched sense is `aux-v` (居る for 〜ている). `phrase`: every matched
   sense `exp` with no verb/adjective code (目の前).
 - Senses: matched first (stable). POS via `POS_LABELS` (prefix fallbacks `v5*`, `adj*`,
   `v*`), `misc` via `MISC_LABELS` (unlisted codes pass through), reasons via `reasonLabel`
@@ -338,7 +350,7 @@ whose top reading has a `grammar` entry (した → する, こと); a single ka
 | `deinflect.test.ts`, `segment.test.ts` | Plain forms among candidates (美しかった → 美しい); build gating/retry, `tokenSpanAt` offsets. |
 | `extract.test.ts` | Fake DOM with per-character rects: caret-boundary correction, node crossing, furigana → base, blank ⇒ `null`, `WORD_CHAR`, brackets, run caps, slack, block / `<br>` / ・ breaks, English, `rangeForSpan`, `rubyReadings`. |
 | `segment.golden.test.ts` | Runs the staging script into a temp dir; stock `tokenize()` and the lean loader + `tokenSpans` give identical boundaries over `__fixtures__/corpus-ja.txt` and 5,000 seeded random strings; no `tid_pos`; 11 character classes. |
-| `lookup.test.ts` | Token vs. greedy paths, waiting on / giving up on the build, window bounds, `candidateMatches`, merging and ranking, `toEntry`, `ready` at decision time, `warmup`; golden cases (the comment above the golden suite: how to add one). |
+| `lookup.test.ts` | Token vs. greedy paths, waiting on / giving up on the build, window bounds, `candidateMatches`, merging and ranking, `toEntry`, `ready` at decision time, `warmup`; golden cases over real records (a term missing from `lookup.golden.json` fails the case; the comment above the golden suite: how to add one), POS labels. |
 | `lookupClient.test.ts`, `lookup.worker.test.ts` | Protocol (`ready`, `ping`, `warmup`, thrown ⇒ `error`); lazy construction, ready-only cache (survives dispose, nothing mid-download), ping, timeouts, `unavailable`, ruby in the key. |
 | `vocab.test.ts`, `stores/annotations.test.ts`, `lib/util/pitch.test.ts` | `autoSaveable` table; `savedRecord` order; morae and the four pitch patterns. |
 | `dictdb.test.ts` | Status publishing (early `'ok'` while updating), shared download, transient ⇒ `'retrying'`, `updateNow`, permanent rejection, `cacheIpadic`, download + prepare flows. |

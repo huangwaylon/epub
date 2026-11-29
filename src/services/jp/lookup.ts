@@ -6,7 +6,6 @@ import type { DictEntry, LookupResult, RubySpan, Sense } from './lookupTypes'
 
 /** Longest span probed: each length costs a `getWords` (3 IndexedDB transactions) per candidate. */
 const MAX_WINDOW = 12
-const MAX_RESULTS = 8
 const MAX_ENTRIES = 6
 const SEGMENTER_WAIT_MS = 1200
 
@@ -25,11 +24,18 @@ function reasonLabel(r: Reason): string {
 
 const POS_LABELS: Record<string, string> = {
   n: 'noun',
+  'n-pr': 'proper noun',
+  'n-pref': 'noun prefix',
+  'n-suf': 'noun suffix',
+  num: 'numeric',
   pn: 'pronoun',
   adv: 'adverb',
+  'adv-to': 'と-adverb',
   'adj-i': 'い-adjective',
   'adj-na': 'な-adjective',
   'adj-no': 'の-adjective',
+  'adj-t': 'たる-adjective',
+  'adj-f': 'prenominal',
   v1: 'ichidan verb',
   vk: 'kuru verb',
   vs: 'する verb',
@@ -51,6 +57,7 @@ const POS_LABELS: Record<string, string> = {
   suf: 'suffix',
   pref: 'prefix',
   ctr: 'counter',
+  unc: 'unclassified',
 }
 
 function posLabel(code: string): string {
@@ -186,16 +193,18 @@ function toEntry(w: any, reasons: string[], rubyRec?: any): DictEntry {
   else headword = (ks.find((k) => k.match) ?? ks[0]).ent
 
   const senses = [...matched, ...ss.filter((s) => s.match === false)].map(toSense)
-  // Grammar: the primary sense (or a kana set phrase: かもしれない), or any auxiliary-verb sense
-  // (〜ている). A kanji set phrase without a verb/adjective sense is a `phrase` (目の前).
+  // Grammar: the primary sense (or a kana set phrase: かもしれない, ようになる; one with an い-adjective
+  // sense is vocabulary: しょうがない), or any auxiliary-verb sense (〜ている). A kanji set phrase
+  // without a verb/adjective sense is a `phrase` (目の前).
   const allExp = matched.length > 0 && matched.every((s) => s.pos?.includes('exp'))
+  const kanaPhrase = !kHit && !hasPos(matched, ['adj-i'])
   const entry: DictEntry = {
     headword,
     reading,
     kanaOnly: !ks.length || headword === reading,
     senses,
     reasons,
-    grammar: hasPos(matched.slice(0, 1), kHit ? NOT_VOCAB : [...NOT_VOCAB, 'exp']) || hasPos(matched, ['aux-v']),
+    grammar: hasPos(matched.slice(0, 1), kanaPhrase ? [...NOT_VOCAB, 'exp'] : NOT_VOCAB) || hasPos(matched, ['aux-v']),
   }
   if (allExp && !matched.some((s) => s.pos?.some((p: string) => /^(v|adj)/.test(p)))) entry.phrase = true
   if (!isGrammatical(matched)) entry.pitch = readingAccent(readingRec?.a)
@@ -209,7 +218,9 @@ function makeQueryCache(): (term: string) => Promise<any[]> {
   return (term: string): Promise<any[]> => {
     let p = cache.get(term)
     if (!p) {
-      p = getWords(term, { matchType: 'exact', limit: MAX_RESULTS }).catch(() => [])
+      // Uncapped: jpdict-idb reads and sorts every match anyway, and a cap applied before the
+      // word-type filter drops the verb a kana conjugation needs (かいた: 書く is ninth).
+      p = getWords(term, { matchType: 'exact', limit: Infinity }).catch(() => [])
       cache.set(term, p)
     }
     return p
@@ -297,8 +308,11 @@ async function matchAt(
           if (seen.has(w.id)) continue // the least-inflected candidate wins
           seen.add(w.id)
         }
+        const stem = deinflected ? conjugatedStem(cand.type) : undefined
         const rubyRec = ruby.length
-          ? (w.r ?? []).find((r: any) => r.match !== false && ruby.every((rt) => kanaToHiragana(r.ent).includes(rt)))
+          ? (w.r ?? []).find(
+              (r: any) => r.match !== false && ruby.every((rt) => kanaToHiragana(r.ent).includes(rt) || !!stem?.test(rt)),
+            )
           : undefined
         const entry = toEntry(w, reasonsToLabels(cand.reasonChains), rubyRec)
         const kHit = (w.k ?? []).find((k: any) => k.matchRange)
@@ -315,20 +329,23 @@ async function matchAt(
           fits: attach || !isAffix(senses),
           attach,
           common,
+          exact: !deinflected && !!kHit,
           preferred: deinflected === pastToken,
           primary,
           steps: cand.reasonChains[0]?.length ?? 0,
-          stretches: canStretch(
-            entry,
-            senses,
-            cand,
-            common,
-            !!kHit || entry.headword === surface,
-            kanaRun,
-            kanaExtension,
-            !w.k?.length || senses.every((s: any) => s.misc?.includes('uk')),
-            !!kHit,
-          ),
+          stretches:
+            !(pastToken && greetingTail(surface.slice(token.len), senses)) &&
+            canStretch(
+              entry,
+              senses,
+              cand,
+              common,
+              !!kHit || entry.headword === surface,
+              kanaRun,
+              kanaExtension,
+              !w.k?.length || senses.every((s: any) => s.misc?.includes('uk')),
+              !!kHit,
+            ),
         })
       }
     }
@@ -391,6 +408,15 @@ function canStretch(
   return kanjiHit ? !kanaWord : isFunctional(senses) && !senses.every((s) => s.pos.every((p: string) => p === 'exp'))
 }
 
+/** A particle after the token completing a set greeting (今日|は, 今晩|は): the noun and
+ *  particle, not こんにちは. Kuromoji's POS isn't kept, so the tail kana stands in for it. */
+const greetingTail = (tail: string, senses: any[]): boolean =>
+  /^[はがをにへもでと]$/.test(tail) && senses.every((s) => s.pos?.length && s.pos.every((p: string) => p === 'int' || p === 'exp'))
+
+/** Furigana on a conjugated 来/為 reads its stem, not the dictionary form (来(き)た is 来る). */
+const conjugatedStem = (type: number): RegExp | undefined =>
+  type & WordType.KuruVerb ? /^[きこく]$/ : type & WordType.SuruVerb ? /^[しさせ]$/ : undefined
+
 const isDialect = (cand: CandidateWord) =>
   cand.reasonChains.length > 0 && cand.reasonChains.every((c) => c.includes(Reason.HumbleOrKansaiDialect))
 
@@ -406,6 +432,8 @@ interface Ranked {
   fits: boolean
   attach: boolean
   common: boolean
+  /** Undeinflected, the kanji as written: the window's own entry (手に入れる, not 手に入る). */
+  exact: boolean
   preferred: boolean
   primary: boolean
   /** Deinflection steps (主張|できなくて: できる, not the potential of する). */
@@ -413,13 +441,15 @@ interface Ranked {
   stretches: boolean
 }
 
-/** Fits, common, the preferred kind (surface within the token, deinflected past it: 勉強|し|た
- *  → する), main spelling, fewest steps, attaches; stable, so ties keep jpdict's order. */
+/** Fits, common, an exact kanji entry, the preferred kind (surface within the token, deinflected
+ *  past it: 勉強|し|た → する), main spelling, fewest steps, attaches; stable, so ties keep
+ *  jpdict's order. */
 function sortRanked(ranked: Ranked[]): Ranked[] {
   return ranked.sort(
     (a, b) =>
       +b.fits - +a.fits ||
       +b.common - +a.common ||
+      +b.exact - +a.exact ||
       +b.preferred - +a.preferred ||
       +b.primary - +a.primary ||
       a.steps - b.steps ||
@@ -487,9 +517,9 @@ export interface LookupReply {
 
 /**
  * The word containing `text[tapOffset]` (`ruby`: the furigana in `text`). Matches from the
- * kuromoji token under the tap, or from an earlier token of a kanji/katakana run when the whole
- * compound ends with the tapped token (保護|者, 私|たち; leftmost wins). Else greedy
- * leftmost-covering (決 or 心 in 決心 → 決心).
+ * kuromoji token under the tap, or from an earlier token of a kanji/katakana run when the
+ * compound covers the tapped token (保護|者, 私|たち, 二|十|歳); the longest wins, leftmost on a
+ * tie. Else greedy leftmost-covering (決 or 心 in 決心 → 決心).
  */
 export async function resolveLookup(text: string, tapOffset: number, ruby: RubySpan[] = []): Promise<LookupReply> {
   if (tapOffset < 0 || tapOffset >= text.length) return { result: null, ready: segmenterReady() }
@@ -499,10 +529,10 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
   const token = ready ? tokenSpanAt(text, tapOffset) : null
 
   const queryWords = makeQueryCache()
-  const probe = (s: number, minLen: number, bounds?: TokenBounds, end?: number) => {
+  const probe = (s: number, minLen: number, bounds?: TokenBounds) => {
     const glued = s > 0 && (!HIRAGANA.test(text[s - 1]) || HIRAGANA.test(text[s]))
     const rebased = ruby.map((r) => ({ ...r, start: r.start - s, end: r.end - s }))
-    return matchAt(text.slice(s, end), queryWords, minLen, { glued, ruby: rebased }, bounds).then(
+    return matchAt(text.slice(s), queryWords, minLen, { glued, ruby: rebased }, bounds).then(
       (res) => res && Object.assign(res, { matchStart: s }),
       () => null,
     )
@@ -514,14 +544,18 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
     for (const [i, s] of token.before.entries()) {
       if (token.end - s > MAX_WINDOW || HIRAGANA.test(text.slice(s, token.start))) break
       const len = token.end - s
-      probes.push(probe(s, len, { len: (token.before[i - 1] ?? token.start) - s, ends: new Set([len]) }, token.end))
+      const ends = new Set([len, ...[...token.ends].map((e) => e + token.start - s)])
+      probes.push(probe(s, len, { len: (token.before[i - 1] ?? token.start) - s, ends }))
     }
+    let best: LookupResult | null = null
     for (let i = probes.length - 1; i >= 0; i--) {
       const res = await probes[i]
       const e = res?.entries[0]
       // A compound is a word as written (勉強|した stays する); ending in kana, a noun (私|たち, not 今日|は).
-      if (e && (i === 0 || (!e.reasons?.length && (!kanaToken || isNoun(e))))) return { result: res, ready }
+      if (!e || (i > 0 && (e.reasons?.length || (kanaToken && !isNoun(e))))) continue
+      if (!best || res!.matchLength > best.matchLength) best = res
     }
+    if (best) return { result: best, ready }
   }
 
   // Inside a hiragana token, a span starting mid-token is noise (ぽ|かんと → カント): only the
