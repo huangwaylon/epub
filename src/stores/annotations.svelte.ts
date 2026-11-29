@@ -1,6 +1,6 @@
 import type { Annotation } from '../services/types'
 import { getAnnotations, putAnnotation, deleteAnnotation } from '../services/storage/db'
-import { byReadingOrder, cfiWithinPage } from '../services/cfi'
+import { byReadingOrder, cfiSpan, spanContains, startPoint, type CfiSpan } from '../services/cfi'
 
 /** The open book's highlights + bookmarks: an immutable `$state.raw` array replaced on every
  *  change (thousands of records, so nothing is deep-proxied). Mutate only through this module. */
@@ -22,18 +22,31 @@ export const annotations = {
 const byId = new Map<string, Annotation>()
 const highlightsByCFI = new Map<string, Annotation[]>()
 const wordsByHeadword = new Map<string, Annotation>()
+/** Highlight spans per section (`epubcfi(/6/n!`), each CFI parsed once per book. */
+const spansBySection = new Map<string, { cfi: string; span: CfiSpan }[]>()
+const spanCache = new Map<string, CfiSpan | null>()
+const sectionOf = (cfi: string) => cfi.slice(0, cfi.indexOf('!') + 1)
 
 function setItems(next: readonly Annotation[]): void {
   items = next
   byId.clear()
   highlightsByCFI.clear()
   wordsByHeadword.clear()
+  spansBySection.clear()
   const marks: Annotation[] = []
   for (const a of next) {
     byId.set(a.id, a)
     if (a.kind === 'bookmark') marks.push(a)
     else {
-      highlightsByCFI.get(a.cfi)?.push(a) ?? highlightsByCFI.set(a.cfi, [a])
+      const dupe = highlightsByCFI.get(a.cfi)
+      if (dupe) dupe.push(a)
+      else {
+        highlightsByCFI.set(a.cfi, [a])
+        if (!spanCache.has(a.cfi)) spanCache.set(a.cfi, cfiSpan(a.cfi))
+        const span = spanCache.get(a.cfi)
+        const head = sectionOf(a.cfi)
+        if (span && head) spansBySection.get(head)?.push({ cfi: a.cfi, span }) ?? spansBySection.set(head, [{ cfi: a.cfi, span }])
+      }
       if (a.headword && !wordsByHeadword.has(a.headword)) wordsByHeadword.set(a.headword, a)
     }
   }
@@ -50,12 +63,14 @@ export async function loadAnnotations(bookId: string): Promise<void> {
   const loaded = await getAnnotations(bookId)
   if (gen !== loadGen) return
   loadedBookId = bookId
+  spanCache.clear()
   setItems(loaded)
 }
 
 export function clearAnnotations(): void {
   loadGen++
   loadedBookId = ''
+  spanCache.clear()
   setItems([])
 }
 
@@ -71,11 +86,12 @@ export function highlightAt(cfi: string): Annotation | undefined {
   return highlightsByCFI.get(cfi)?.[0]
 }
 
-/** Another highlight whose range contains `cfi`'s start; only same-section records are parsed. */
+/** Another highlight whose range contains `cfi`'s start; parses only `cfi`. */
 function highlightContaining(cfi: string): Annotation | undefined {
-  const head = cfi.slice(0, cfi.indexOf('!') + 1)
-  if (!head) return undefined
-  for (const [c, list] of highlightsByCFI) if (c !== cfi && c.startsWith(head) && cfiWithinPage(cfi, c)) return list[0]
+  const spans = spansBySection.get(sectionOf(cfi))
+  const p = spans && startPoint(cfi)
+  if (!p) return undefined
+  for (const s of spans) if (s.cfi !== cfi && spanContains(s.span, p)) return highlightsByCFI.get(s.cfi)?.[0]
   return undefined
 }
 

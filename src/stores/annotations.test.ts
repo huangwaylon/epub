@@ -139,6 +139,19 @@ describe('savedRecord', () => {
     expect(store.savedRecord(point(3, 0, 1))).toBeUndefined()
   })
 
+  it('a containing highlight: hit, end-exclusive miss, other section, after removal', () => {
+    const passage = word(point(1, 0, 20))
+    expect(store.savedRecord(point(1, 19, 20))).toBe(passage)
+    expect(store.savedRecord(point(1, 20, 21))).toBeUndefined() // end exclusive
+    expect(store.savedRecord(point(2, 0, 1))).toBeUndefined()
+    expect(store.savedRecord(point(1, 5, 6).replace('/6/2!', '/6/4!'))).toBeUndefined() // other section
+    expect(store.savedRecord('junk')).toBeUndefined()
+    store.removeHighlightRecord(point(1, 0, 20))
+    expect(store.savedRecord(point(1, 5, 6))).toBeUndefined()
+    word(point(1, 0, 20)) // re-added: the cached span is reused
+    expect(store.savedRecord(point(1, 5, 6))?.cfi).toBe(point(1, 0, 20))
+  })
+
   it('three taps on 猫 in different places produce one record', () => {
     for (const c of [point(4, 0, 1), point(5, 2, 3), point(6, 7, 8)]) if (!store.savedRecord(c, '猫')) word(c, '猫')
     expect(annotations.items.filter((a) => a.headword === '猫')).toHaveLength(1)
