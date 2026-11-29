@@ -4,53 +4,41 @@ description: >-
   Use to run and visually verify the Tsuzuri reader app, especially at iPad
   landscape. Triggers: "run the app", "test/verify this change", "screenshot the
   reader", "does the reader still work", confirming a fix in the real app, or
-  preparing to test on a real iPhone/iPad. Covers generating the test EPUB and
-  driving the app with the chrome-devtools MCP, plus the on-device (HTTPS + Add to
-  Home Screen) path.
+  preparing to test on a real iPhone/iPad. Covers generating the test EPUB,
+  driving the app with the chrome-devtools MCP or scripts/e2e, and the on-device
+  (HTTPS + Add to Home Screen) path.
 ---
 
 # Verifying Tsuzuri
 
-Depth: [`docs/development.md`](../../../docs/development.md) §5–7.
+Depth: [`docs/development.md`](../../../docs/development.md) §4–7 (tests, DEV hook, e2e
+harness, checklist, on-device).
 
-1. **Gates:** `npm run check` and `npm test` must be clean; `npm run build` for build changes.
-2. **Serve:** `npm run dev` (restart after editing `vite.config.ts`). If
-   `test-books/tsuki-to-neko.epub` is missing: `node scripts/make-test-epub.mjs`.
-3. **Browser:** scripted via `scripts/e2e/lib.mjs` (development.md §5; `english.mjs`,
-   `shelf.mjs`, `perf.mjs`), or the chrome-devtools MCP (load via ToolSearch): `new_page` →
-   `resize_page` **1210×834** (also 393×852 and desktop) → dev URL. Dismiss any update toast. `upload_file` on **Import book**, open the
-   book, download the dictionary (shelf Settings or the card's Download).
-4. **Check** (`take_screenshot` as you go; snapshots expose iframe text nodes with uids):
-   - 縦書き RTL columns fill the page box (no bottom dead band), furigana beside kanji.
-   - Horizontal swipe turns the page with a **short horizontal push** (dragging right advances
-     an rtl book); a swipe at the first/last page bounces.
-   - Tap a glyph → definition card **and** a yellow word record (grammar words: card only, with
-     **Save word**); conjugations deinflect (美しかった → 美しい). The first/last glyph of a
-     column (under the nav-bar band) must define too.
-   - **With a card open, any tap, turn key or wheel stroke only dismisses it** — no new lookup,
-     no chrome toggle, no turn.
-   - Desktop: a wheel notch turns once; a drag selects; a double-click keeps the card.
-   - Blank tap in the top/bottom band toggles the bars; elsewhere hides visible bars; a
-     blank-centre tap with nothing open does nothing. Taps never turn the page.
-   - Tap a highlighted word → its definition with **Remove highlight**, word without furigana
-     (決けっ心 is the regression).
-   - Drag-select → toolbar → Highlight / Copy. Drag the bottom progress bar to scrub (a plain tap
-     must not seek). Bookmark → listed in **Highlights & Bookmarks**.
-   - English (a downloaded bundled book): `e` / the top-bar button shows and hides all
-     English without losing the page; with it hidden, a word's card offers **Show
-     translation** (horizontal in 縦書き, page unchanged, `t` toggles; `e` closes the card).
-     The sideways hint shows once; **Use horizontal** rebuilds in 横書き.
-   - Sheets are centred cards; Display (Aa) is an opaque popover under its button; toasts
-     clear the bottom bar and safe area. Shelf content is centred (max 1120px).
-5. **Console:** `list_console_messages` — only the foliate iframe `allow-scripts and
-   allow-same-origin` sandbox warning is acceptable.
-6. **Kill the dev server** when done.
+1. **Gates:** `npm run check` and `npm test` clean; `npm run build` for build/PWA changes.
+2. **Serve:** `npm run dev` (restart after editing `vite.config.ts`). Test book:
+   `test-books/tsuki-to-neko.epub` (regenerate with `node scripts/make-test-epub.mjs`). For
+   English, download a bundled book from the shelf's included books.
+3. **Drive the app** — pick one:
+   - **chrome-devtools MCP** (interactive; load the tools via ToolSearch): `new_page` →
+     `resize_page` **1210×834** (then 393×852 and desktop) → dev URL → `upload_file` on
+     **Import book** → open the book → download the dictionary (shelf Settings or the card's
+     **Download**). Snapshots expose iframe text nodes with uids; `take_screenshot` as you go.
+   - **`scripts/e2e/lib.mjs`** (scripted, several viewports): `serve`, `launch(device, url)`,
+     `openBookByTitle(page, '月と猫')`, then `visibleGlyphs` / `tap` / `swipe` / `realSwipe` /
+     `shot` / `logs`. Ready-made checks: `shelf.mjs`, `english.mjs`, `perf.mjs`.
+4. **Check** the checklist in development.md §5 (contract: CLAUDE.md's *Interaction model*) at
+   iPad landscape first, then iPhone portrait/landscape and desktop for UI changes.
+5. **Console:** only foliate's iframe `allow-scripts and allow-same-origin` sandbox warning.
+6. **Clean up:** kill the dev server; close browsers.
 
-Synthetic gestures inside the book: the content lives in a closed shadow root. In DEV use
-`window.__tsuzuri.doc` (or a snapshot uid's `ownerDocument`) and dispatch `PointerEvent`s with
-`isPrimary: true` at iframe-local coordinates.
+**Inside the book:** content is in a closed shadow root. In DEV, `window.__tsuzuri` exposes
+`doc`, `controller`, `dictState`, `extractTextAt`, `lookupAt`. Dispatch `PointerEvent`s
+(`isPrimary: true`) on `__tsuzuri.doc` at iframe-local coordinates. Swipes are measured in
+`screenX`/`screenY`: a synthetic swipe without them lands as a tap (lib's `swipe` sets them;
+`realSwipe` uses CDP touch).
 
 ## On a real iPhone/iPad
 
-[`docs/development.md`](../../../docs/development.md) §7 (HTTPS tunnel or the deployed site,
-Add to Home Screen), then re-check the items CLAUDE.md lists as not yet verified on iOS.
+development.md §7: HTTPS (tunnel `PWA_DEV=1 npm run dev`, or `npm run build && npm run
+preview` behind a tunnel at `/epub/`, or the deployed site), Add to Home Screen, run the
+checklist, then the items CLAUDE.md lists as not yet verified on iOS.

@@ -8,108 +8,141 @@ Setup, scripts, tests, and verification in a browser and on a device. CI and Git
 - Node `^20.19 || >=22.12` (Vite 8's floor; CI uses Node 24), ESM throughout. `npm install`.
 - `sharp` is a local-only devDependency for the generator scripts; CI deletes it before
   installing ([deployment.md §3](deployment.md#3-sharp-is-local-only)).
+- `scripts/e2e/` drives a local Google Chrome through `puppeteer-core` (path overridable with
+  `CHROME=`).
 
 ## 2. Scripts (`package.json`)
 
 | Script | Runs | Notes |
 | --- | --- | --- |
-| `npm run dev` | `predev` → `vite` | Base `/`, `server.host: true` (prints a LAN URL). No service worker unless `PWA_DEV=1` (on-device install/offline checks). |
+| `npm run dev` | `predev` → `vite` | Base `/`, `server.host: true` (prints a LAN URL). No service worker unless `PWA_DEV=1` (on-device install/offline checks); without it `src/main.ts` unregisters any leftover dev SW. |
 | `npm run build` | `prebuild` → `vite build` | `dist/`, base `/epub/`, Workbox precache + manifest. |
-| `npm run preview` | `vite preview` | Serves `dist/` under `/epub/`. |
+| `npm run preview` | `vite preview` | Serves `dist/` under `/epub/` (open `/epub/`). |
 | `npm test` | `vitest run` | Unit tests (§4). |
-| `npm run check` | `svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json` | App + build-tooling types. Run after every change. No separate lint script. |
+| `npm run check` | `svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json` | App + build-tooling types. Run after every change. No lint script. |
 | `npm run books:extract -- <slug>` / `books:build` | `scripts/books/*` | Bundled books ([translation.md](translation.md)). |
 
 `predev`/`prebuild` run `scripts/copy-kuromoji-dict.mjs`, staging the trimmed IPADIC (11
-`*.dat.gz`) into `public/kuromoji/dict/` (gitignored; [japanese.md §5](japanese.md)).
+`*.dat.gz`) into `public/kuromoji/dict/` (gitignored; skipped while its `.staged.json` stamp is
+current; [japanese.md §5](japanese.md#5-segmentation--kuromoji-memory)).
 
 Generators (dev-only, `sharp`):
 
-- `node scripts/make-test-epub.mjs` → `test-books/tsuki-to-neko.epub`: vertical-rl, rtl-spine
-  EPUB3 with ruby, conjugated verbs/adjectives (食べていました, 美しかった, 走った, 読みたい,
-  行こう, 見られた), a repeated chapter so it spans several pages, and a generated cover.
-- `node scripts/gen-icons.mjs` → `public/icons/` and the light/dark launch images in
-  `public/splash/`, rewriting their `<link>` tags in `index.html` between the
+- `node scripts/make-test-epub.mjs` → `test-books/tsuki-to-neko.epub` 「月と猫」: vertical-rl,
+  rtl-spine EPUB3 with ruby, conjugations (登った, 食べてみたい, 美しかった, 歩いて, 行こう,
+  決心した), a long first chapter so it paginates, and a generated cover.
+- `node scripts/gen-icons.mjs` → `public/icons/` and the light/dark iPad + iPhone launch images
+  in `public/splash/`, rewriting their `<link>` tags in `index.html` between the
   `splash:start`/`splash:end` markers.
 
 ## 3. Tooling notes
 
 - **Two tsconfigs:** `tsconfig.app.json` (app; svelte-check; excludes `src/vendor/**`) and
   `tsconfig.node.json` (only `vite.config.ts`). `src/vite-env.d.ts` declares the PWA virtual
-  modules and `__APP_VERSION__` (commit date + short SHA, injected by `define`).
-- **kuromoji loader shim:** `kuromojiLoader.cjs` is aliased in `vite.config.ts` twice:
-  `resolve.alias` (build) and an `optimizeDeps.rolldownOptions` plugin (the dev prebundle
-  ignores `resolve.alias` for a dep's internals). Re-check both after bumping Vite or
-  kuromoji; a miss shows as a dictionary card stuck loading.
+  modules, `__APP_VERSION__` (commit date + short SHA) and `__PWA_DEV__`, injected by `define`.
+- **kuromoji loader shim:** `src/services/jp/kuromojiLoader.cjs` is aliased in `vite.config.ts`
+  twice: `resolve.alias` (build) and an `optimizeDeps.rolldownOptions` plugin (the dev prebundle
+  ignores `resolve.alias` for a dep's internals). Re-check both after bumping Vite or kuromoji;
+  a miss shows as a dictionary card stuck loading.
 - **Workers** are ES modules (`worker.format: 'es'`).
+- `src/services/jp/deinflect.ts` uses plain `enum` (not `const enum`) so it survives per-file
+  transpilation.
 - `src/vendor/foliate-js/**` is edited only as documented `TSUZURI PATCH`es
-  ([reader-engine.md §1](reader-engine.md)).
+  ([reader-engine.md §1](reader-engine.md#1-foliate-js-and-the-local-patches)).
 
 ## 4. Tests
 
 Vitest (`vitest.config.ts`): `environment: 'node'`, `include: ['src/**/*.test.ts']`, only the
 Svelte plugin (so `*.svelte.ts` stores compile). No jsdom or browser mode: IndexedDB tests use
-`fake-indexeddb`, and `extract.test.ts` uses a hand-built fake `Document` with per-character
-rects. Tests sit next to their module as `*.test.ts`; the Japanese pipeline's are listed in
+`fake-indexeddb`; DOM-facing tests (`extract`, `overlayerPatch`) build minimal fakes. Tests sit
+next to their module as `*.test.ts`; the Japanese pipeline's are listed in
 [japanese.md §9](japanese.md#9-tests-npm-test). Anything that needs a real browser, OPFS or
 `<foliate-view>` is verified in the browser (§5).
 
 ## 5. Browser verification
 
-Checklist: the **tsuzuri-verify** skill (`.claude/skills/tsuzuri-verify/SKILL.md`), at iPad
-Pro 11" landscape 1210×834, iPhone 393×852 and desktop. The only expected console message is
-foliate's iframe `allow-scripts and allow-same-origin` sandbox warning.
+Run `npm run dev` (restart after editing `vite.config.ts`). Test at iPad Pro 11" landscape
+1210×834 first, then iPhone 393×852 (portrait and landscape) and desktop (mouse, no touch).
+Everything here is Chromium: flag anything WebKit may do differently and check it on a device
+(§7). Procedure: the **tsuzuri-verify** skill.
 
 ### DEV hook `window.__tsuzuri`
 
-foliate renders into a closed shadow root, so `Reader.svelte` installs, in DEV builds only:
+foliate renders into a closed shadow root, so `Reader.svelte` installs, in DEV builds only, once
+the reader is ready (removed on destroy; tree-shaken from production):
 
 ```ts
 window.__tsuzuri = { doc, controller, dictState, extractTextAt, lookupAt }
 ```
 
-All getters: `doc` is the most recently loaded content document, `controller` the current one
-(a writing-mode change rebuilds it), `dictState` the card's `session.state`
-(`{open, result: {entries} | null, needsDownload, translationOpen}`). Removed on reader
-destroy; tree-shaken from production.
+`doc` (getter) is the most recently loaded content document, `controller` (getter) the current
+`ReaderController` (a writing-mode change rebuilds it), `dictState` the card's `session.state`
+(`{open, result: {entries} | null, needsDownload, translation, translationOpen}`),
+`extractTextAt(doc, x, y)` the DOM extractor at iframe-local coordinates, and
+`lookupAt(text, offset)` the worker lookup (result or `null`).
 
-**Tap-accuracy sweeps:** `visibleGlyphs(page)` then `tap(page, sx, sy)` (below) dispatch
-`PointerEvent`s (`isPrimary: true`) on the content document at iframe-local coordinates;
-host-margin gestures go on the `<foliate-view>` element. Compare `ex.text[ex.tapOffset]` with
-the glyph under the point; a probe on furigana should resolve to the ruby base, and `null` is
-a dead tap. Synthetic gestures skip the browser's touch pipeline; `realTap`/`realSwipe` don't.
+**Synthetic gestures:** dispatch `PointerEvent`s (`isPrimary: true`) on the content document at
+iframe-local coordinates (screen minus `doc.defaultView.frameElement.getBoundingClientRect()`);
+host-margin gestures go on the `<foliate-view>` element. Swipes are measured in
+`screenX`/`screenY` (`src/services/reader/gestures.ts`), so a synthetic swipe must set them or
+it lands as a tap. **Tap-accuracy sweeps:** compare `ex.text[ex.tapOffset]` with the glyph under
+the point; a furigana probe resolves to the ruby base, `null` is a dead tap.
 
 ### Scripted checks (`scripts/e2e/`)
 
-`lib.mjs` is the one harness (puppeteer-core + system Chrome). `serve('dev' | 'preview')`
-starts Vite; `launch(device, url, {profile, from})` uses a fresh profile, or a persistent one
-under `/tmp/tsz-prof/<profile>` cloned from `from` (`null` = empty; data belongs to its
-origin). Devices: `ipad` 1210×834, `ipad-1194`, `ipad-portrait`, `iphone` 393×852,
-`iphone-landscape`, `iphone-se`, `desktop`. Helpers: `openBookByTitle`, `visibleGlyphs`, `tap`,
-`swipe` (dx > 0 advances vertical-rl), `realTap`, `realSwipe`, `location`, `logs`, `setDevice`,
-`shot`. Chromium only: flag anything WebKit may do differently.
+`lib.mjs` is the harness. `serve('dev' | 'preview', port)` starts Vite;
+`launch(device, url, {profile, from})` uses a fresh profile, or a persistent one at
+`/tmp/tsz-prof/<profile>` cloned on first use from `/tmp/tsz-prof/<from>` (default `template`;
+`null` = empty; data belongs to the origin it was made on). Devices: `ipad` 1210×834,
+`ipad-1194`, `ipad-portrait`, `iphone` 393×852, `iphone-landscape`, `iphone-se`, `desktop`.
+Helpers: `openBookByTitle`, `waitDoc`, `visibleGlyphs`, `tap`, `swipe` (sets `screenX`; dx > 0
+advances vertical-rl), `realTap`/`realSwipe` (CDP touch), `location`, `logs`, `setDevice`, `shot`.
 
 | Script | Checks |
 | --- | --- |
-| `shelf.mjs` (after `npm run build`; `dev` needs `PWA_DEV=1`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`); on iPad: download a bundled book (throttled), open, delete (available again once the Undo window ends), a failed download with the server stopped (offline message), **Download all** timing. |
-| `english.mjs [ipad\|iphone\|desktop]` | Show-all and the languages button keep the page, the card's Translation (`t`, also after Tab-focus; `e` from an open card), the dictionary download from a card, both writing modes; `/tmp/en-<device>-<mode>-<step>.png`. |
-| `perf.mjs [device …]` | A long chapter at 4× CPU throttle (load, turns, show-all long tasks, heap) at 1194 and 1210 by default; fails on an unhandled rejection. |
+| `shelf.mjs` (after `npm run build`; `dev` needs `PWA_DEV=1`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`); on iPad: download a bundled book (throttled), open, delete (available again once the Undo window ends), a failed download with the server stopped, **Download all** timing. |
+| `english.mjs [ipad\|iphone\|desktop]` | Show-all and the languages button keep the page, the card's Translation (`t`, also after Tab-focus; `e` from an open card), the sideways hint, the dictionary download from a card, both writing modes; `/tmp/en-<device>-<mode>-<step>.png`. |
+| `perf.mjs [device …]` | A long chapter at 4× CPU throttle (load, turns, show-all long tasks, heap) at `ipad-1194` and `ipad` by default; fails on an unhandled rejection. |
+
+### Checklist
+
+The expected behaviour is CLAUDE.md's *Interaction model*; walk it on each size:
+
+- 縦書き columns fill the page box (no bottom dead band); furigana beside kanji.
+- Swipe both ways, also across a chapter boundary (pulling back before lift cancels); rapid
+  swipes queue one pending turn; first/last page bounces.
+- Tap a glyph → card and tint; conjugations deinflect (美しかった → 美しい); the first/last
+  glyph of a column (under the bar band) defines too. Footer: **Saved · Remove**, **Saved
+  elsewhere · Remove**, **Remove highlight** or **Save word**. Tap a saved word: no spliced-in
+  furigana (決けっ心 is the regression).
+- With the card or selection toolbar open, the first tap, key or wheel stroke only dismisses.
+- Band tap toggles the bars and doesn't press the button appearing under the finger; other
+  blank taps hide them; a touch tap never turns.
+- Drag-select → Highlight / Copy; scrubber drag (a plain tap must not seek); bookmark listed in
+  **Highlights & Bookmarks** by chapter; deletes undo from the toast.
+- English (a downloaded bundled book): show/hide all keeps the page; the card's **Translation**.
+- Sizes: iPad sheets are centred cards and Display a popover under Aa; iPhone portrait uses
+  bottom sheets (Display half-height); iPhone landscape keeps bottom sheets with Display as a
+  side panel. Desktop: the *Mouse/keys* line. Layout rules: [ui-and-design.md](ui-and-design.md).
+- Console: only foliate's iframe `allow-scripts and allow-same-origin` sandbox warning.
 
 ## 6. Adding a reader setting
 
 1. Add the field and default to `ReaderSettings` / `DEFAULT_SETTINGS` in `src/services/types.ts`
-   (persistence and backfill are automatic).
+   (persistence and backfill are automatic; the store drops keys `DEFAULT_SETTINGS` lacks).
 2. Add a control in `src/lib/reader/ReaderSettings.svelte` that calls `updateSettings({...})`
    only. `Reader.svelte`'s `$effect`s apply settings: appearance keys → `applyAppearance`,
    `marginScale` → `applyLayout`, `writingMode` → rebuild the controller, `showEnglish` →
    dismiss the card, then `applyAppearance`. Add the key to the matching effect.
-3. Read it in `services/reader/` (`appearanceCSS` in `styles.ts`, or `applyLayout`).
+3. Read it in `src/services/reader/` (`appearanceCSS` in `styles.ts`, or `layoutFor` in
+   `layout.ts` via `applyLayout`).
 
 ## 7. On-device (iPhone / iPad)
 
 - **LAN:** plain HTTP from `npm run dev` is enough for layout and gesture checks in Safari, but
-  iOS registers service workers and installs PWAs only over HTTPS.
-- **HTTPS:** a tunnel (`cloudflared tunnel`, `ngrok`) in front of `npm run dev`, or
+  iOS registers service workers, installs PWAs and exposes the Cache API only over HTTPS.
+- **HTTPS:** a tunnel (`cloudflared tunnel`, `ngrok`) in front of `PWA_DEV=1 npm run dev`, or
   `npm run build && npm run preview` behind one (open `/epub/`), or the deployed site.
 - Safari → Share → **Add to Home Screen**, launch from the icon, import an EPUB, download the
-  dictionary, read. Re-check the items CLAUDE.md lists as not yet verified on iOS.
+  dictionary, run the checklist, then the items CLAUDE.md lists as not yet verified on iOS.
+  Timing: Safari Web Inspector (Mac) → Timelines.
