@@ -19,9 +19,11 @@ export interface CharPosition {
 const MAX_BEFORE = 12
 const MAX_AFTER = 16
 
-/** Kana but ・ (ジョン・スミス), 々〆〇, CJK Ext-A + Unified + Compatibility. Keep the escapes:
- *  U+F900 looks identical to U+8C48. */
-const WORD_CHAR = /[\u3040-\u30FA\u30FC-\u30FF\u3005-\u3007\u3400-\u9FFF\uF900-\uFAFF]/
+/** Kana but ・ (ジョン・スミス), 々〆〇, CJK Ext-A + Unified + Compatibility + the astral
+ *  extensions (𠮟). Keep the escapes: U+F900 looks identical to U+8C48. */
+const WORD_CHAR = /^[\u3040-\u30FA\u30FC-\u30FF\u3005-\u3007\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{3FFFF}]$/u
+/** Digits join a run (１２月 keeps its number) but a tap on one defines nothing. */
+const RUN_CHAR = /^[\u3040-\u30FA\u30FC-\u30FF\u3005-\u3007\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{3FFFF}0-9０-９]$/u
 const OPENING = '「『（〈《【〔“'
 
 /** Elements a run never crosses (an inline gaiji `<img>` is a character it can't see). */
@@ -31,6 +33,20 @@ const BLOCK_TAGS = new Set([
   'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'HTML', 'IMG', 'LI', 'MAIN', 'NAV', 'OL', 'P',
   'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
 ])
+
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff
+const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff
+
+/** The UTF-16 offset where the glyph covering `data[i]` starts (back over a low surrogate). */
+function glyphStart(data: string, i: number): number {
+  return i > 0 && isLow(data.charCodeAt(i)) && isHigh(data.charCodeAt(i - 1)) ? i - 1 : i
+}
+
+/** The whole glyph (one code point, 1–2 UTF-16 units) covering `data[i]`. */
+function glyphAt(data: string, i: number): string {
+  const cp = data.codePointAt(glyphStart(data, i))
+  return cp === undefined ? '' : String.fromCodePoint(cp)
+}
 
 const isBlock = (el: Element): boolean => BLOCK_TAGS.has(el.tagName.toUpperCase())
 
@@ -111,7 +127,7 @@ function charRect(doc: Document, node: Text, offset: number): DOMRect | null {
   const range = doc.createRange()
   try {
     range.setStart(node, offset)
-    range.setEnd(node, offset + 1)
+    range.setEnd(node, offset + glyphAt(node.data, offset).length)
   } catch {
     return null
   }
@@ -141,20 +157,24 @@ function isInRuby(node: Node): boolean {
   return false
 }
 
+/** Cells are UTF-16 units; both halves of an astral glyph test as the whole glyph. */
+const inRun = (c: CharPosition): boolean => RUN_CHAR.test(glyphAt(c.node.data, c.offset))
+const unitAt = (c: CharPosition | undefined): number => (c ? c.node.data.charCodeAt(c.offset) : 0)
+
 function trailingRun(cells: CharPosition[], max: number): CharPosition[] {
   let i = cells.length
-  let n = 0
-  while (i > 0 && n < max && WORD_CHAR.test(cells[i - 1].node.data.charAt(cells[i - 1].offset))) {
-    i--
-    n++
-  }
+  while (i > 0 && cells.length - i < max && inRun(cells[i - 1])) i--
+  // Never start on the low half of a pair cut off by the cap.
+  if (isLow(unitAt(cells[i]))) i++
   return cells.slice(i)
 }
 
 function leadingRun(cells: CharPosition[], max: number): CharPosition[] {
   let i = 0
   const cap = Math.min(cells.length, max)
-  while (i < cap && WORD_CHAR.test(cells[i].node.data.charAt(cells[i].offset))) i++
+  while (i < cap && inRun(cells[i])) i++
+  // Never end on the high half of a pair cut off by the cap.
+  if (i > 0 && isHigh(unitAt(cells[i - 1]))) i--
   return cells.slice(0, i)
 }
 
@@ -185,7 +205,7 @@ function rubyBaseHit(doc: Document, node: Text, x: number, y: number): GlyphHit 
   let t: Text | null
   let near = false
   while (!near && (t = all.nextNode() as Text | null)) {
-    for (let k = 0; k < t.data.length && !near; k++) {
+    for (let k = 0; k < t.data.length && !near; k += glyphAt(t.data, k).length || 1) {
       const r = charRect(doc, t, k)
       near = !!r && hitDistance(r, x, y, slack) !== null
     }
@@ -194,7 +214,7 @@ function rubyBaseHit(doc: Document, node: Text, x: number, y: number): GlyphHit 
   const w = textWalker(doc, el)
   let best: GlyphHit | null = null
   while ((t = w.nextNode() as Text | null)) {
-    for (let k = 0; k < t.data.length; k++) {
+    for (let k = 0; k < t.data.length; k += glyphAt(t.data, k).length || 1) {
       const r = charRect(doc, t, k)
       if (!r) continue
       const dx = Math.max(r.left - x, x - r.right, 0)
@@ -230,7 +250,7 @@ function resolveGlyph(doc: Document, x: number, y: number): GlyphHit | null {
   const slack = glyphSlack(doc.defaultView, seed.parentElement)
   const candidates: { node: Text; offset: number }[] = []
   const push = (node: Text | null, offset: number) => {
-    if (node && offset >= 0 && offset < node.data.length) candidates.push({ node, offset })
+    if (node && offset >= 0 && offset < node.data.length) candidates.push({ node, offset: glyphStart(node.data, offset) })
   }
   push(seed, offset)
   push(seed, offset - 1)
@@ -265,16 +285,16 @@ export function extractTextAt(doc: Document, x: number, y: number): Extracted | 
   // the word starts the next text node (「<ruby>私<rt>…</rt></ruby>」).
   if (OPENING.includes(tapNode.data.charAt(tapOffset))) {
     if (tapOffset < tapNode.data.length - 1) {
-      if (WORD_CHAR.test(tapNode.data.charAt(tapOffset + 1))) tapOffset++
+      if (WORD_CHAR.test(glyphAt(tapNode.data, tapOffset + 1))) tapOffset++
     } else {
       const next = siblingText(doc, tapNode, 'next')
-      if (next && WORD_CHAR.test(next.data.charAt(0)) && !breakBetween(doc, tapNode, next)) {
+      if (next && WORD_CHAR.test(glyphAt(next.data, 0)) && !breakBetween(doc, tapNode, next)) {
         tapNode = next
         tapOffset = 0
       }
     }
   }
-  if (!WORD_CHAR.test(tapNode.data.charAt(tapOffset))) return null
+  if (!WORD_CHAR.test(glyphAt(tapNode.data, tapOffset))) return null
 
   const walker = textWalker(doc)
 
@@ -318,7 +338,8 @@ export function rangeForSpan(doc: Document, positions: CharPosition[], start: nu
   try {
     const range = doc.createRange()
     range.setStart(first.node, first.offset)
-    range.setEnd(last.node, last.offset + 1)
+    // A span ending on a high surrogate (the card anchors on the tapped 𠮟) takes its pair.
+    range.setEnd(last.node, last.offset + (isHigh(last.node.data.charCodeAt(last.offset)) ? 2 : 1))
     return range
   } catch {
     return null

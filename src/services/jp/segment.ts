@@ -4,7 +4,7 @@ import { IPADIC_DIR } from './ipadic'
 /** Word boundaries from kuromoji's Viterbi path, never `tokenize()`: `tid_pos` isn't shipped. */
 
 interface LatticeNode {
-  /** 1-based start within the sentence (code-point index; our text is BMP-only). */
+  /** 1-based start within the sentence, in code points (an astral 𠮟 is one). */
   start_pos: number
   surface_form: string
 }
@@ -68,8 +68,13 @@ export function tokenSpans(tok: LatticeTokenizer, text: string): TokenSpan[] {
     const sentence = cut < 0 ? tail : tail.slice(0, cut + 1)
     tail = cut < 0 ? '' : tail.slice(cut + 1)
     const path = tok.viterbi_searcher.search(tok.getLattice(sentence))
+    // Code-point index → UTF-16 offset (they differ after an astral character). Kuromoji itself
+    // truncates consecutive unknown astral characters (𠮟𠮟られた → '𠮟𠮟'@1, 'た'@5), leaving a gap
+    // whose taps fall back to greedy; rare, and stock tokenize() does the same.
+    const units = [0]
+    for (const ch of sentence) units.push(units[units.length - 1] + ch.length)
     for (const node of path) {
-      const start = offset + node.start_pos - 1
+      const start = offset + units[node.start_pos - 1]
       spans.push({ start, end: start + node.surface_form.length })
     }
     offset += sentence.length

@@ -15,15 +15,16 @@ let worker: Worker | null = null
 let seq = 0
 const pending = new Map<number, (reply: Reply | null) => void>()
 
-/** LRU of kuromoji-path results only (greedy ones are provisional), never mid-download. */
-const RESULT_CACHE = new Map<string, LookupResult | null>()
+/** LRU of kuromoji-path hits only (greedy ones are provisional, a miss may be a transient
+ *  IDB failure), never mid-download. */
+const RESULT_CACHE = new Map<string, LookupResult>()
 const RESULT_CACHE_MAX = 200
 
-function cacheGet(key: string): LookupResult | null | undefined {
-  if (!RESULT_CACHE.has(key)) return undefined
+function cacheGet(key: string): LookupResult | undefined {
   const v = RESULT_CACHE.get(key)
+  if (!v) return undefined
   RESULT_CACHE.delete(key) // re-insert as most-recently-used
-  RESULT_CACHE.set(key, v!)
+  RESULT_CACHE.set(key, v)
   return v
 }
 
@@ -31,7 +32,7 @@ export function clearLookupCache(): void {
   RESULT_CACHE.clear()
 }
 
-function cacheSet(key: string, value: LookupResult | null): void {
+function cacheSet(key: string, value: LookupResult): void {
   RESULT_CACHE.set(key, value)
   if (RESULT_CACHE.size > RESULT_CACHE_MAX) RESULT_CACHE.delete(RESULT_CACHE.keys().next().value!)
 }
@@ -122,14 +123,19 @@ export function disposeLookup(): void {
   dropWorker()
 }
 
+/** Half-width digits as full-width — JMdict writes １２月, normal-jp leaves 12月 alone. 1:1, so
+ *  offsets into `text` are unchanged. */
+const toWideDigits = (text: string): string => text.replace(/[0-9]/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0))
+
 const UNAVAILABLE: LookupOutcome = { kind: 'unavailable' }
 const toOutcome = (result: LookupResult | null): LookupOutcome => (result ? { kind: 'hit', result } : { kind: 'miss' })
 
 /** The word covering `text[tapOffset]` (`ruby`: the furigana in `text`). Never throws. */
 export async function lookupOutcome(text: string, tapOffset: number, ruby: RubySpan[] = []): Promise<LookupOutcome> {
+  text = toWideDigits(text) // every lookup (tap or saved highlight) passes here
   const key = `${tapOffset} ${text} ${ruby.length ? JSON.stringify(ruby) : ''}`
   const cached = cacheGet(key)
-  if (cached !== undefined) return toOutcome(cached)
+  if (cached) return toOutcome(cached)
   const w = getWorker()
   if (!w) return UNAVAILABLE
   const settled = !getDictStatus().updating
@@ -137,6 +143,6 @@ export async function lookupOutcome(text: string, tapOffset: number, ruby: RubyS
   if (!reply || reply.error) return UNAVAILABLE
   const result = (reply.result as LookupResult | null) ?? null
   // A download in progress may change the answer (and clears the cache when it lands).
-  if (reply.ready === true && settled && !getDictStatus().updating) cacheSet(key, result)
+  if (result && reply.ready === true && settled && !getDictStatus().updating) cacheSet(key, result)
   return toOutcome(result)
 }

@@ -131,15 +131,20 @@ describe('the main-thread result cache', () => {
     expect(FakeWorker.instances.length).toBe(1) // no replacement worker was constructed
   })
 
-  it('caches a definitive "no match" from a ready segmenter', async () => {
+  it('never caches a "no match" (it may be a transient IDB failure in the worker)', async () => {
     const { lookupAt } = await freshClient()
     const p = lookupAt('鬱蒼', 0)
     const w = only()
     w.reply(w.lastId('lookup'), null, true)
     expect(await p).toBeNull()
 
-    expect(await lookupAt('鬱蒼', 0)).toBeNull()
-    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(1)
+    const p2 = lookupAt('鬱蒼', 0)
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
+    w.reply(w.lastId('lookup'), entry('鬱蒼'), true)
+    expect((await p2)!.entries[0].headword).toBe('鬱蒼')
+    // The hit is cached.
+    expect((await lookupAt('鬱蒼', 0))!.entries[0].headword).toBe('鬱蒼')
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
   })
 
   it('does NOT cache a greedy-fallback result, so it is recomputed once kuromoji is up', async () => {
@@ -247,6 +252,21 @@ describe('lookupOutcome', () => {
     const miss = lookupOutcome('鬱', 0)
     w.reply(w.lastId('lookup'), null, true)
     expect(await miss).toEqual({ kind: 'miss' })
+  })
+
+  it('widens half-width digits, so a saved highlight 12月 finds JMdict’s １２月 (offsets unchanged)', async () => {
+    const { lookupOutcome } = await freshClient()
+    const p = lookupOutcome('12月', 2)
+    const w = only()
+    const posted = w.posted.find((m) => m.type === 'lookup')!
+    expect(posted.text).toBe('１２月')
+    expect(posted.tapOffset).toBe(2)
+    w.reply(posted.id, entry('１２月'), true)
+    expect(await p).toEqual({ kind: 'hit', result: entry('１２月') })
+    // The tap path (half-width DOM text) and a full-width source share one cache entry.
+    const before = w.posted.length
+    expect(await lookupOutcome('１２月', 2)).toEqual({ kind: 'hit', result: entry('１２月') })
+    expect(w.posted.length).toBe(before)
   })
 
   it("is 'unavailable' when the worker replies with an error, and that is not cached", async () => {

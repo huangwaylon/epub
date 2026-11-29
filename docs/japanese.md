@@ -88,8 +88,15 @@ handling depends on some taps missing every glyph.
 
 - The tapped character must match `WORD_CHAR`: kana (U+3040–30FA, U+30FC–30FF, so not ・
   U+30FB, which separates words), 々〆〇 (U+3005–3007), CJK Ext-A + Unified (U+3400–9FFF),
-  CJK Compatibility (U+F900–FAFF). Keep the `\u` escapes (U+F900 looks like U+8C48). Astral
-  CJK is out of scope.
+  CJK Compatibility (U+F900–FAFF), astral CJK (U+20000–3FFFF, `u` flag). Keep the `\u` escapes
+  (U+F900 looks like U+8C48). Glyphs step by code point (`glyphAt`): an astral 𠮟 is one glyph
+  for the tap test and rects, but both UTF-16 units go into `text`/`positions` (1:1), and
+  `segment.ts` maps kuromoji's code-point `start_pos` to UTF-16 offsets.
+- The run itself matches `RUN_CHAR` = `WORD_CHAR` + digits (0-9, ０-９), so a counter keeps its
+  number (１２月, a `tcy` 25歳); a tap on a digit still returns `null`. `lookupOutcome`
+  widens half-width digits (1:1) to match JMdict's ３日/１２月 — at the lookup boundary, so a
+  saved highlight's DOM-text `12月` reopens too. `resolveLookup` never starts a probe
+  mid-number (IPADIC splits ２|３|日, and ３日 would answer a tap in 23日).
 - A tap on an opening bracket (`OPENING`: 「『（〈《【〔“) followed by a word char resolves to
   the word it opens, also when that word starts the next text node with no line break
   between (「<ruby>私<rt>わたし</rt></ruby>」).
@@ -292,7 +299,7 @@ Replies are `{ id, result, ready?, error? }`.
 
 | Client API | Behaviour |
 | --- | --- |
-| `lookupOutcome(text, tapOffset, ruby = [])` | Serves a `RESULT_CACHE` hit without the worker; else requests (8 s timeout). `unavailable` with no worker, on timeout/death or an `error` reply, never cached. hit/miss is cached only if `ready` and no download ran (checked before and after). Never throws. |
+| `lookupOutcome(text, tapOffset, ruby = [])` | Serves a `RESULT_CACHE` hit without the worker; else requests (8 s timeout). `unavailable` with no worker, on timeout/death or an `error` reply, never cached. A hit (never a miss: a transient IDB failure reads as one) is cached only if `ready` and no download ran (checked before and after). Never throws. |
 | `warmupLookup()` | Builds kuromoji (30 s timeout); `true` once built. |
 | `pingLookup(timeoutMs = 2000)` | `false` if there is no worker or it didn't answer (then it is dropped). Never constructs one. |
 | `disposeLookup()` | Terminates the worker; in-flight lookups resolve `unavailable`. The cache survives. |

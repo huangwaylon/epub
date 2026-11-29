@@ -185,6 +185,34 @@ describe('lookupAt', () => {
     expect(res!.matchLength).toBe(2)
     expect(res!.entries[0].headword).toBe('決心')
   })
+
+  // IPADIC splits multi-digit numbers per digit (２|３|日), and JMdict has single-digit forms
+  // (３日 みっか, ２歳, ４年): a probe never starts mid-number, so the counter alone answers.
+  it.each([
+    ['２３日に', 2, '３日', '日'],
+    ['３２歳', 2, '２歳', '歳'],
+    ['２０２４年', 4, '４年', '年'],
+  ])('a counter after a multi-digit number is never a single-digit entry (%s)', async (text, at, wrong, counter) => {
+    setDict({
+      [wrong]: [word({ k: wrong, r: 'x', pos: ['n'], glosses: ['single-digit form'] })],
+      [counter]: [word({ k: counter, r: 'y', pos: ['ctr'], glosses: ['counter'] })],
+    })
+    const digits = [...Array(at).keys()]
+    for (const ready of [true, false]) {
+      segmenterReadyValue = ready
+      tokenSpanImpl = () => (ready ? { start: at, end: at + 1, before: digits.slice().reverse() } : null)
+      const res = await lookupAt(text, at)
+      expect([res!.matchStart, res!.entries[0].headword], `ready=${ready}`).toEqual([at, counter])
+    }
+  })
+
+  it('a single-digit number still matches its counter form (３日)', async () => {
+    setDict({ '３日': [word({ k: '３日', r: 'みっか', pos: ['n'], glosses: ['3rd day'] })] })
+    segmenterReadyValue = false
+    tokenSpanImpl = () => null
+    const res = await lookupAt('３日に', 1)
+    expect([res!.matchStart, res!.entries[0].headword]).toEqual([0, '３日'])
+  })
 })
 
 // --- Waiting for kuromoji before deciding the path -------------------------

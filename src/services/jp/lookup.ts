@@ -604,6 +604,8 @@ export interface LookupReply {
   ready: boolean
 }
 
+const DIGIT = /[0-9０-９]/
+
 /**
  * The word containing `text[tapOffset]` (`ruby`: the furigana in `text`). Matches from the
  * kuromoji token under the tap, or from an earlier token of a kanji/katakana run when the
@@ -626,6 +628,8 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
 
   const queryWords = makeQueryCache()
   const probe = (s: number, minLen: number, bounds?: TokenBounds, prevToken = '') => {
+    // Never mid-number: IPADIC splits ２|３|日, and JMdict's ３日 would answer a tap in 23日.
+    if (s > 0 && DIGIT.test(text[s - 1]) && DIGIT.test(text[s])) return Promise.resolve(null)
     const glued = s > 0 && (!HIRAGANA.test(text[s - 1]) || HIRAGANA.test(text[s]))
     const rebased = ruby.map((r) => ({ ...r, start: r.start - s, end: r.end - s }))
     const ctx = { glued, prev: text[s - 1] ?? '', afterParticle: PARTICLE.test(prevToken), ruby: rebased }
