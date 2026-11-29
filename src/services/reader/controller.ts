@@ -82,6 +82,9 @@ export class ReaderController {
   #settings: ReaderSettings
   lastCFI = ''
   bookDir: 'ltr' | 'rtl' = 'ltr'
+  /** The spine's own page-progression-direction (foliate: null when absent), captured at
+   *  open: `#setBookDir` overwrites `book.dir`, so it can't be read back afterwards. */
+  #spineDir: string | null = null
   #docIndex = new WeakMap<Document, number>()
   #vertical = false
   #imageOnly = false
@@ -133,6 +136,7 @@ export class ReaderController {
     if (lastCFI) this.lastCFI = lastCFI // nearest-first hint for the first highlight sweep
     await this.view.open(file)
     if (this.#destroyed) return this.#closeBook()
+    this.#spineDir = this.view.book?.dir ?? null
     this.#vertical = this.#expectVertical()
     this.#setBookDir()
     this.#english.detect()
@@ -153,10 +157,12 @@ export class ReaderController {
     }
   }
 
-  /** `deriveBookDir`, mirrored to `book.dir`, which foliate's goLeft/goRight read. */
+  /** `deriveBookDir` from the captured `#spineDir`, written over `book.dir` (foliate's
+   *  goLeft/goRight read it), so after open() `book.dir` is the effective direction, not the
+   *  spine's. Called from open() and the load handler only. */
   #setBookDir(vertical = false): void {
+    this.bookDir = deriveBookDir(this.#settings.writingMode, this.#spineDir, vertical, this.bookDir)
     const book = this.view.book
-    this.bookDir = deriveBookDir(this.#settings.writingMode, book?.dir, vertical, this.bookDir)
     if (book) book.dir = this.bookDir
   }
 
@@ -165,7 +171,7 @@ export class ReaderController {
   #expectVertical(): boolean {
     const wm = this.#settings.writingMode
     if (wm !== 'auto') return wm === 'vertical'
-    if (this.view.book?.dir !== 'rtl') return false
+    if (this.#spineDir !== 'rtl') return false
     const lang = this.view.book?.metadata?.language
     return /^ja(?:-|_|$)/i.test(String((Array.isArray(lang) ? lang[0] : lang) ?? ''))
   }

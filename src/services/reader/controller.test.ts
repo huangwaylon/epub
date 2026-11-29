@@ -72,3 +72,43 @@ describe('ReaderController.applyAppearance', () => {
     expect(calls.at(-1)).toBe('attr:max-inline-size')
   })
 })
+
+describe('ReaderController page direction', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  /** Opens a fake book whose spine direction is `spineDir`, then loads a section. */
+  async function openAndLoad(spineDir: string | null, vertical: boolean) {
+    const listeners = new Map<string, (e: any) => void>()
+    const noop = () => {}
+    const book: any = { dir: spineDir, metadata: { language: 'ja' }, resources: {} }
+    const view: any = {
+      style: {}, book,
+      addEventListener: (type: string, fn: (e: any) => void) => listeners.set(type, fn),
+      open: async () => {},
+      init: async () => {},
+      renderer: { getContents: () => [{}], getAttribute: () => null, setAttribute: noop, setStyles: noop },
+    }
+    vi.stubGlobal('document', { createElement: () => view, documentElement: { dataset: {} } })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
+    vi.stubGlobal('screen', { width: 1194, height: 834 })
+    const c = new mod.ReaderController({ appendChild: noop } as any, DEFAULT_SETTINGS, {})
+    await c.open({} as File)
+    const el: any = { getAttribute: () => null, setAttribute: noop, getElementsByTagName: () => [], classList: { contains: () => false } }
+    const doc: any = {
+      body: el, documentElement: el, head: null,
+      querySelector: () => null, addEventListener: noop,
+      defaultView: { getComputedStyle: () => ({ writingMode: vertical ? 'vertical-rl' : 'horizontal-tb' }), addEventListener: noop },
+    }
+    listeners.get('load')!({ detail: { doc, index: 0 } })
+    return { c, book }
+  }
+  it('a spine without page-progression-direction turns rtl once a section is 縦書き', async () => {
+    const { c, book } = await openAndLoad(null, true)
+    expect(c.bookDir).toBe('rtl')
+    expect(book.dir).toBe('rtl')
+  })
+  it('a declared-ltr spine stays ltr', async () => {
+    const { c, book } = await openAndLoad('ltr', true)
+    expect(c.bookDir).toBe('ltr')
+    expect(book.dir).toBe('ltr')
+  })
+})
