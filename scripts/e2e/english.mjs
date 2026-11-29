@@ -181,8 +181,9 @@ async function run(device, url) {
           await sleep(400)
         }
         await page.click('button[aria-label="Display settings"]')
-        await sleep(500)
-        await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '横書き').click())
+        const yoko = () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '横書き')
+        await page.waitForFunction(`!!(${yoko})()`, { timeout: 10_000 }) // the panel body loads on first open
+        await page.evaluate(`(${yoko})().click()`)
         await sleep(300)
         await page.keyboard.press('Escape')
         await sleep(2500)
