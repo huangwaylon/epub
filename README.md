@@ -10,13 +10,13 @@ Fully client-side; no backend.
 - 📖 Paginated reading via **foliate-js**, honouring each book's writing mode (縦書き /
   横書き) and page-progression direction, with a manual 縦/横 toggle.
 - 👆 A horizontal swipe turns the page in every writing mode; a tap defines a word or
-  toggles the chrome.
+  toggles the chrome. On a desktop the wheel and arrow keys turn and a drag selects.
 - 🇯🇵 **Tap-to-define**, 10ten-style: tap any character of a word and the whole word is
   looked up offline. **kuromoji** (IPADIC) finds word boundaries; JMdict
   (`@birchill/jpdict-idb`) and 10ten's deinflection supply the entry (reading, pitch accent,
   part of speech, conjugation). Furigana never enters the lookup.
 - 🖍 **Highlights & bookmarks**, CFI-anchored so they survive reflow; looked-up words are
-  highlighted yellow automatically.
+  saved yellow automatically, one per headword (grammar words skipped), undoable.
 - 🇬🇧 **English alongside the Japanese**: bundled books carry a paragraph-aligned
   translation. Show all of it on the page, or hide it and read one passage at a time in the
   definition card (Show translation).

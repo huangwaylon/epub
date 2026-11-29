@@ -13,7 +13,7 @@ Setup, scripts, tests, and verification in a browser and on a device. CI and Git
 
 | Script | Runs | Notes |
 | --- | --- | --- |
-| `npm run dev` | `predev` → `vite` | Base `/`, service worker enabled (`devOptions`), `server.host: true` (prints a LAN URL). |
+| `npm run dev` | `predev` → `vite` | Base `/`, `server.host: true` (prints a LAN URL). No service worker unless `PWA_DEV=1` (on-device install/offline checks). |
 | `npm run build` | `prebuild` → `vite build` | `dist/`, base `/epub/`, Workbox precache + manifest. |
 | `npm run preview` | `vite preview` | Serves `dist/` under `/epub/`. |
 | `npm test` | `vitest run` | Unit tests (§4). |
@@ -56,8 +56,8 @@ rects. Tests sit next to their module as `*.test.ts`; the Japanese pipeline's ar
 
 ## 5. Browser verification
 
-Checklist: the **tsuzuri-verify** skill (`.claude/skills/tsuzuri-verify/SKILL.md`), with the
-chrome-devtools MCP at iPad landscape 1194×834. The only expected console message is
+Checklist: the **tsuzuri-verify** skill (`.claude/skills/tsuzuri-verify/SKILL.md`), at iPad
+Pro 11" landscape 1210×834, iPhone 393×852 and desktop. The only expected console message is
 foliate's iframe `allow-scripts and allow-same-origin` sandbox warning.
 
 ### DEV hook `window.__tsuzuri`
@@ -65,38 +65,44 @@ foliate's iframe `allow-scripts and allow-same-origin` sandbox warning.
 foliate renders into a closed shadow root, so `Reader.svelte` installs, in DEV builds only:
 
 ```ts
-window.__tsuzuri = { doc, controller, dictState, dict, extractTextAt, lookupAt }
+window.__tsuzuri = { doc, controller, dictState, extractTextAt, lookupAt }
 ```
 
-`doc` is the most recently loaded content document, `dictState` the card's `card.state`,
-`dict` the dictionary store. Removed on reader destroy; tree-shaken from production.
+All getters: `doc` is the most recently loaded content document, `controller` the current one
+(a writing-mode change rebuilds it), `dictState` the card's `session.state`
+(`{open, result: {entries} | null, needsDownload, translationOpen}`). Removed on reader
+destroy; tree-shaken from production.
 
-**Tap-accuracy sweeps:** drive an isolated Chrome (`puppeteer-core`, own `--user-data-dir`),
-poll until `__tsuzuri.doc` is set, and dispatch `PointerEvent`s (`isPrimary: true`) on the
-content document at iframe-local coordinates (screen minus
-`frameElement.getBoundingClientRect()`); host-margin gestures go on the `<foliate-view>`
-element. Compare `ex.text[ex.tapOffset]` with the glyph under the point; a probe on furigana
-should resolve to the ruby base, and `null` is a dead tap.
+**Tap-accuracy sweeps:** `visibleGlyphs(page)` then `tap(page, sx, sy)` (below) dispatch
+`PointerEvent`s (`isPrimary: true`) on the content document at iframe-local coordinates;
+host-margin gestures go on the `<foliate-view>` element. Compare `ex.text[ex.tapOffset]` with
+the glyph under the point; a probe on furigana should resolve to the ruby base, and `null` is
+a dead tap. Synthetic gestures skip the browser's touch pipeline; `realTap`/`realSwipe` don't.
 
 ### Scripted checks (`scripts/e2e/`)
 
-`lib.mjs` starts `vite` / `vite preview` (`serve('dev')`) and launches system Chrome with a
-fresh profile per launch (`launch(device, url)`).
+`lib.mjs` is the one harness (puppeteer-core + system Chrome). `serve('dev' | 'preview')`
+starts Vite; `launch(device, url, {profile, from})` uses a fresh profile, or a persistent one
+under `/tmp/tsz-prof/<profile>` cloned from `from` (`null` = empty; data belongs to its
+origin). Devices: `ipad` 1210×834, `ipad-1194`, `ipad-portrait`, `iphone` 393×852,
+`iphone-landscape`, `iphone-se`, `desktop`. Helpers: `openBookByTitle`, `visibleGlyphs`, `tap`,
+`swipe` (dx > 0 advances vertical-rl), `realTap`, `realSwipe`, `location`, `logs`, `setDevice`,
+`shot`. Chromium only: flag anything WebKit may do differently.
 
 | Script | Checks |
 | --- | --- |
-| `shelf.mjs` (after `npm run build`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`); on iPad: download a bundled book (throttled), open, delete (back to available), a failed download with the server stopped (offline message), **Download all** timing. |
-| `english.mjs [ipad\|iphone\|desktop]` | Show-all, the card's Translation, the dictionary download from a card, both writing modes; `/tmp/en-<device>-<mode>-<step>.png`. |
-| `perf.mjs [device]` | A long chapter at 4× CPU throttle (load, turns, show-all long tasks, heap); fails on an unhandled rejection. |
+| `shelf.mjs` (after `npm run build`; `dev` needs `PWA_DEV=1`) | First-visit load metrics and shelf screenshots per device (`/tmp/shelf-*.png`); on iPad: download a bundled book (throttled), open, delete (available again once the Undo window ends), a failed download with the server stopped (offline message), **Download all** timing. |
+| `english.mjs [ipad\|iphone\|desktop]` | Show-all and the languages button keep the page, the card's Translation (`t`, also after Tab-focus; `e` from an open card), the dictionary download from a card, both writing modes; `/tmp/en-<device>-<mode>-<step>.png`. |
+| `perf.mjs [device …]` | A long chapter at 4× CPU throttle (load, turns, show-all long tasks, heap) at 1194 and 1210 by default; fails on an unhandled rejection. |
 
 ## 6. Adding a reader setting
 
 1. Add the field and default to `ReaderSettings` / `DEFAULT_SETTINGS` in `src/services/types.ts`
    (persistence and backfill are automatic).
-2. Add a control in `src/lib/reader/ReaderSettings.svelte` that calls `updateSettings({...})`,
-   then `onchange('appearance' | 'layout' | 'writingmode' | 'english')`; `Reader.svelte` maps
-   these to `applyAppearance`, `applyLayout`, a writing-mode re-open, and (English) closing
-   the card before `applyAppearance`.
+2. Add a control in `src/lib/reader/ReaderSettings.svelte` that calls `updateSettings({...})`
+   only. `Reader.svelte`'s `$effect`s apply settings: appearance keys → `applyAppearance`,
+   `marginScale` → `applyLayout`, `writingMode` → rebuild the controller, `showEnglish` →
+   dismiss the card, then `applyAppearance`. Add the key to the matching effect.
 3. Read it in `services/reader/` (`appearanceCSS` in `styles.ts`, or `applyLayout`).
 
 ## 7. On-device (iPhone / iPad)

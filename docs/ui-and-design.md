@@ -38,8 +38,9 @@ Base tokens on `:root`:
 | Radii | `--r-xs` 6 · `--r-sm` 10 · `--r-md` 14 · `--r-lg` 20 · `--r-xl` 28 · `--r-full` 999 |
 | Touch | `--tap` 44px, `--control-h` 44px, `--icon-sm` 18px |
 | Elevation | `--shadow-1` (raised), `--shadow-2` (floating; deeper in dark), `--shadow-3` (sheets, popup) |
-| Glass | `--glass-mix` (72%, dark 68%), `--glass-bg`, `--glass-bg-strong` (88%, for glass carrying text), `--glass-filter` (blur 24px saturate 1.6), `--glass-shadow` (= `--glass-edge` + `--shadow-2`) |
-| z-index | `--z-ribbon` 12 · `--z-readout` 15 · `--z-bars` 20 · `--z-overlay` 30 · `--z-scrim` 40 · `--z-sheet` 41 · `--z-popup` 50 · `--z-toolbar` 52 · `--z-toast` 60 |
+| Glass | `--glass-mix` (72%, dark 68%), `--glass-bg`, `--glass-filter` (blur 24px saturate 1.6), `--glass-shadow` (= `--glass-edge` + `--shadow-2`) |
+| Layout | `--bar-h` 52px (reader bars ≥768px), `--toast-lift` (toast bottom offset; raised while the reader's bottom bar shows), `--lh-tight` 1.3 · `--lh-normal` 1.45 |
+| Highlight | `--highlight` (= `HIGHLIGHT_HEX`, swatches); per theme `--overlayer-highlight-opacity`/`-blend-mode` (light/sepia .4 multiply, dark .22 normal; read by foliate's overlayer) and `--unit-mark` (the card's translated-unit underline, ≥3:1 on paper and on the yellow) |
 | Motion | `--dur-instant` 90ms · `--dur-fast` 140 · `--dur-base` 220 · `--dur-slow` 320; `--ease-out`, `--ease-spring`; `--press-scale` .97. Zeroed (press-scale 1) under `prefers-reduced-motion`. JS mirror: `DUR`. |
 | Safe area | `--safe-top/-bottom/-left/-right` = `env(safe-area-inset-*, 0px)` (needs `viewport-fit=cover`) |
 
@@ -49,7 +50,17 @@ default): `--paper`, `--paper-raised`, `--ink`, `--ink-soft`, `--ink-faint` (≥
 near-black: white on its accent is 2.7:1), `--control-track`, `--control-active`, `--danger`,
 `--scrim`, `--glass-edge`, plus `color-scheme`.
 
-**Highlights are one colour:** `HIGHLIGHT_HEX` (`services/types.ts`) everywhere; no colour picker.
+**Highlights are one colour** (`HIGHLIGHT_HEX`); the card's open Translation underlines its unit
+(`::highlight(tz-unit)`, `--unit-mark`), never mistaken for `::selection` or a highlight.
+
+**Materials**, never mixed: **glass** (`.glass`) on the reader's two bars **only** (they hide
+on every turn; `backdrop-filter` re-samples each frame); **opaque paper** (`--paper-raised` +
+`--glass-edge` + `--shadow-2`/`-3`) on everything carrying text (card, toolbar, toast, sheets,
+popover, scrubber bubble, shelf `EN` badge).
+
+**Layer stack** (`--z-*`): ribbon 12 < readout 15 < bars 20 < overlay (loading, errors) 30 <
+scrim 40 < sheet 41 < toast 45 < popup 50 (card and selection toolbar: one slot, closed by
+`dismissOverlay()`; a toast may sit under an open card). An open sheet makes the page `inert`.
 
 **Theme resolution:** `applyTheme()` (internal to the settings store, run by `initSettings`/`updateSettings`) resolves `'auto'` against
 `prefers-color-scheme` (live), sets `<html data-theme>`, publishes `appearance.resolved`, and
@@ -70,14 +81,14 @@ Under reduced motion all CSS animation/transition durations collapse and loaders
 | --- | --- |
 | `.btn` | 44pt capsule text button, accent text. `.btn-primary` = filled accent; `.btn-tinted` = `--accent-soft` fill. Press scales by `--press-scale`; `:disabled` fades. |
 | `.icon-btn` | 44pt circular icon button, `--ink-soft`; `.on` = accent; composes with `.btn-primary` and `.glass`. |
-| `.glass` | The glass material (`--glass-bg` + backdrop blur + `--glass-shadow`). Override `background` with `--glass-bg-strong` for text-bearing glass. Never on anything visible during a page slide. |
+| `.glass` | The glass material (reader bars only; above). |
+| `.text-btn`, `.meter`, `.hl-swatch` | Inline accent text button; progress track + fill (`DictProgress`, scrubber, shelf); the yellow save glyph (`.filled` when saved). |
 | `.spinner` | The spinner; size via `--spinner-size` (24px). `.delayed` fades in after 0.4s. |
 | `.progress-indeterminate` | Thin indeterminate bar (`LoadingScreen`, popup "Preparing"). |
 | `.skeleton` | Pulsing placeholder block. |
 | `.settings-stack` / `-section` / `-h` / `-row` / `-hint` | Shared section layout of both settings sheets. |
 
-Global keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (small rise + scale-in,
-used by `SelectionToolbar` and the scrubber bubble).
+Global keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (toolbar, scrubber bubble).
 
 ## 4. Components
 
@@ -85,27 +96,27 @@ used by `SelectionToolbar` and the scrubber bubble).
 
 | Component | Props | Notes |
 | --- | --- | --- |
-| `components/Sheet` | `open`★ (false), `title?`, `onclose?`, `children`, `maxHeight` ('85dvh'), `variant` ('sheet' \| 'popover'), `anchor?` | `sheet`: bottom sheet on phones, centred card ≥768px, dimming scrim. `popover`: clear scrim; on iPad a `--glass-bg-strong` popover hung under `anchor` (re-placed on resize), bottom sheet on phones. Closes on scrim, grip, × (32px disc, 44pt hit) and Escape. `role="dialog" aria-modal`; focus moves in and returns to the trigger. Motion: `sheetMotion`. |
+| `components/Sheet` | `open`★ (false), `title?`, `titleLang?`, `onclose?`, `children`, `variant` ('sheet' \| 'popover'), `anchor?` | `sheet`: bottom sheet on phones, centred card ≥768px (phone landscape: a reading-width bottom sheet), dimming scrim. `popover`: clear scrim; ≥768px a 360px opaque panel under `anchor`, half-height sheet on phones. Closes on scrim, grip, × and Escape. `role="dialog" aria-modal`, Tab trapped; focus moves in and returns to a ring-focused trigger. Motion: `sheetMotion`. |
 | `components/Segmented` | `value`★, `options: {value, label?, icon?, count?, lang?, ariaLabel?}[]`, `onchange?`, `label?` | Capsule segmented control, 44pt options, `aria-pressed`, optional count badge. |
-| `components/Icon` | `name`, `size` ('sm' 18 \| 'md' 22 \| 'lg' 48 \| px), `stroke` (2), `fill` (false) | 24×24 stroke paths: `plus minus gear bookmark list chevron-left chevron-down x trash search book highlighter copy download aa languages`. `fill` solidifies the same path. `aria-hidden`. |
-| `components/Toast` | `message`, `actionLabel?`, `onaction?`, `ondismiss?`, `lift` (false) | Glass pill, `role="status"`; `lift` clears the reader's bottom bar. |
-| `components/ToastHost` | — | Mounted by `App`. App toasts win over the PWA "new version · Refresh" prompt and "Ready to read offline" (auto-dismiss 4s). |
-| `components/LoadingScreen` | `title?`, `onback?` | Serif title over an indeterminate bar, fading in after 0.25s; used by `App` (reader chunk loading) and `Reader` (book opening). |
-| `library/Shelf` | — | Header (Settings + Import `icon-btn`s), cover grid with progress rule and `NN%`/New/Finished, skeleton cards while importing. Long-press / right-click → book sheet (Read / Remove with Undo). **Included books** below: bundled entries not in the library, each card one button with the catalog cover, an `EN`/`EN NN%` badge (translation coverage) and a pill: size, **Update** (an older build is in the library), spinner + `NN%`, or **Retry** + message; **Download all · size** in the header. Empty library + bundled books → a compact intro card (covers stay above the fold on a landscape phone). Settings sheet lazy-loads `ShelfSettings`. |
+| `components/Icon` | `name`, `size` ('sm' 18 \| 'md' 22 \| 'lg' 48 \| px), `stroke` (2), `fill` (false) | 24×24 stroke paths (`Icon.svelte` `PATHS`, incl. `annotations download languages aa`). `fill` solidifies the same path. `aria-hidden`. |
+| `components/Toast` | `message`, `actionLabel?`, `onaction?`, `ondismiss?` | Opaque pill, `role="status"`, centred, wraps to 2 lines (the action never wraps); `--toast-lift` clears the reader's bottom bar; fades while scrubbing; top-under-sheet on phones. |
+| `components/ToastHost` | — | Mounted by `App`. One toast at a time; `showUndo` coalesces; ⌘/Ctrl-Z runs a toast labelled **Undo**. App toasts win over the PWA prompts. |
+| `components/StateMessage`, `components/DictProgress` | icon/title/body/actions; `compact?`, `ondownload?` | Error/empty states (reader open error, shelf); every dictionary download phase (shelf Settings and the card). |
+| `components/LoadingScreen` | `title?`, `onback?` | Serif title over an indeterminate bar (fades in after 0.25s); reader chunk and book opening. |
+| `library/Shelf` | — | Header (Settings + Import `icon-btn`s), cover grid with progress rings and `NN%`/New/Finished, skeleton cards while importing. A `…` button (always on touch), long-press or right-click → book sheet (Read / Remove with Undo). **Included books** below: bundled entries not in the library, each card one button with the catalog cover, an `EN`/`EN NN%` badge (translation coverage) and a pill: size, **Update** (an older build is in the library), spinner + `NN%`, or **Retry** + message; **Download all · size** in the header. Empty library + bundled books → a compact intro card (covers stay above the fold on a landscape phone). Settings sheet lazy-loads `ShelfSettings`. |
 | `library/BookCover` | `book` (`id`, `title`, `author`, `cover?`), `src?` | Cover blob via object URL (revoked on cleanup), or `src` as-is (catalog thumbnail), or a hue-from-id placeholder; 2:3. |
-| `library/ShelfSettings` | — | Dictionary status/Download/Retry + progress, theme picker, About (storage, version, credits). |
-| `reader/ReaderSettings` | `hasEnglish` (false), `onchange(kind: 'appearance' \| 'layout' \| 'writingmode' \| 'english')` | Display panel: theme, typeface, size/line-spacing/margin steppers, writing direction, "Highlight looked-up words" and (with `hasEnglish`) Translation switches (`role="switch"`). |
+| `library/ShelfSettings` | — | `DictProgress`, theme picker (`THEME_OPTIONS`), About (storage, version, credits). |
+| `reader/ReaderSettings` | `hasEnglish` (false) | Display: Theme, Dictionary ("Highlight looked-up words"), Text, Writing direction, then Translation (with `hasEnglish`). Controls call `updateSettings` only; `Reader.svelte`'s effects apply them. |
 | `reader/TocSheet` | `toc`, `currentId?`, `currentLabel?`, `onnavigate(href)` | Flattened TOC; current chapter in accent, scrolled into view. |
-| `reader/AnnotationsPanel` | `onnavigate(cfi)`, `onremove(a)`, `chapterOrder` ([]) | Highlights & Bookmarks tabs with counts; highlights grouped by chapter in TOC order; single words as serif headwords. |
-| `reader/SelectionToolbar` | `open` (false), `rect`, `onHighlight?`, `onCopy?` | Glass capsule above a selection (`placeAnchored`). |
-| `reader/ProgressScrubber` | `fraction` (0), `sectionLabel` (''), `labelAt?(frac)`, `onseek?(frac)` | Bottom-bar progress. Drag arms past 8px touch / 4px mouse and seeks on release; bubble shows the target chapter + %; a tap only flashes the thumb. `role="slider"`, arrow/Home/End keys. |
-| `reader/DictionaryPopup` | see [japanese.md §8](japanese.md#8-card-dictionarypopupsvelte) | Floating card (`--z-popup`) placed by `placeNearWord`; not a sheet. Owned by the reader. |
+| `reader/AnnotationsPanel` | `onnavigate(cfi)`, `onremove(a)` | Highlights & Bookmarks tabs with counts; `highlightGroups()` by chapter in reading order; word records as serif headwords. |
+| `reader/SelectionToolbar` | `open` (false), `rect`, `vertical`, `canHighlight`, `onHighlight?`, `onCopy?` | Opaque capsule above a selection, beside a 縦書き one, below on touch (iOS's edit menu sits above). |
+| `reader/ProgressScrubber` | `fraction` (0), `sectionLabel` (''), `labelAt?(frac)`, `onseek?(frac)`, `rtl` | Bottom-bar progress. Drag arms past 8px touch / 4px mouse and seeks on release; bubble shows the target chapter + %; a tap only flashes the thumb. `role="slider"`, arrow/Home/End keys. |
+| `reader/DictionaryPopup` | `session`, `onsave`, `onremove`, `ondownload` | Floating card (`--z-popup`) over a `DefineSession`; one 44pt action strip ([japanese.md §8](japanese.md#8-card-dictionarypopupsvelte)). |
 
-Utilities: `use:longpress` (`lib/actions/longpress.ts`; 450ms, cancels on >10px movement),
-`debounce` (`lib/util/debounce.ts`, with `.cancel()`), `placeAnchored` / `placeNearWord`
-(`lib/util/anchoredPosition.ts`; prefer above, flip below, clamp inside the safe area),
-`inChromeToggleBand` (`lib/util/chromeBand.ts`; 12% of viewport height, clamped 80–160px),
-`DUR` / `dur` / `sheetMotion` (`lib/util/motion.svelte.ts`).
+Utilities (`lib/util/`): `placeAnchored` / `placeNearWord` / `wordAnchor` (`anchoredPosition.ts`;
+never cover the word, clamp inside the cached safe insets), `inChromeToggleBand` / `isGhostClick`
+(`chromeBand.ts`; band 12% of height, 112–160px), `tapVerb` (Tap/Click copy), `THEME_OPTIONS`,
+`pitchKind`, `lazy`, `DUR` / `dur` / `sheetMotion` (`motion.svelte.ts`).
 
 ## 5. Responsive rules
 
@@ -114,9 +125,9 @@ One breakpoint, `@media (min-width: 768px)`, CSS only (`sheetMotion` checks the 
 | Surface | < 768px | ≥ 768px |
 | --- | --- | --- |
 | `Sheet` (`sheet`) | full-width bottom sheet with grip, rises from bottom | centred card `min(480px, 100vw − 96px)`, max-height `min(82dvh, 760px)`, no grip, scale + fade |
-| `Sheet` (`popover`, Display) | bottom sheet, clear scrim | 360px glass popover under the Aa button |
+| `Sheet` (`popover`, Display) | half-height sheet, clear scrim | 360px opaque popover under the Aa button (phone landscape: full-height side panel) |
 | Shelf | covers `minmax(118px, 1fr)`, edge padding `--sp-5` | content max-width 1120px, covers `minmax(168px, 1fr)`, edge padding `--sp-10` |
-| Reader bars | floating glass capsules, 48px | 52px; bottom capsule `min(680px, …)` wide, centred |
+| Reader bars | floating glass capsules, 48px | `--bar-h`; both capsules `min(760px, …)` wide, centred (needs ≥500px height) |
 
 The reader bars must sit inside the chrome-toggle band so a blank tap there toggles them. Safe
 areas: every full-bleed surface pads with `--safe-*`. Reading-area margins are computed in
@@ -125,8 +136,8 @@ areas: every full-bleed surface pads with `--safe-*`. Reading-area margins are c
 ## 6. Extending
 
 - **Sheet:** `<Sheet bind:open={x} title="…">…</Sheet>`.
-- **Toast:** `showToast({ message, action?: { label, run }, onexpire? })`; for undoable deletes hide
-  now and commit in `onexpire`.
+- **Toast:** `showToast({ message, action?: { label, run }, onexpire? })`; undoable deletes use
+  `showUndo({ noun, restore })` (remove now, restore on Undo).
 - **Icon:** add a 24×24 path to `PATHS` in `Icon.svelte`.
 - **Theme:** add a `:root[data-theme='x']` block with every palette token; add it to the theme
   options in `ShelfSettings`/`ReaderSettings`, `PAPER` in the settings store, the inline script in
@@ -135,4 +146,4 @@ areas: every full-bleed surface pads with `--safe-*`. Reading-area margins are c
 
 Gotchas: centre elements that use Svelte `fly` with the `translate` property, not `transform`;
 overriding `--glass-mix` in a component does not change `--glass-bg` (resolved on `:root`); revoke
-every `URL.createObjectURL`.
+every `URL.createObjectURL`; nothing glass may carry text.

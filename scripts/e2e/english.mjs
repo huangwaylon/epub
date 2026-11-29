@@ -1,5 +1,6 @@
 // English translation check: show-all on/off (page kept), the card's Translation (expand /
-// collapse, 't', sticky per unit, page never moves), English taps in show-all are blank, the
+// collapse, 't' also after Tab-focus, sticky per unit, page never moves), 'e' and the
+// languages button keep the page (also from an open card), English taps in show-all are blank, the
 // one-time sideways hint, the dictionary download from a card, in 縦書き and 横書き, on
 // each device. Screenshots go to /tmp/en-<device>-<mode>-<step>.png.
 //
@@ -8,11 +9,10 @@
 // Starts `vite` (dev, for `window.__tsuzuri`), downloads the book from the shelf's Included
 // books, opens コンビニ人間 (konbini-ningen, ~98% translated) and drives it with synthetic pointer
 // events on the content document. Prints one line per check; exits 1 if any failed.
-import { launch, serve } from './lib.mjs'
+import { launch, serve, sleep } from './lib.mjs'
 
 const devices = process.argv.slice(2).length ? process.argv.slice(2) : ['ipad', 'iphone', 'desktop']
 const TITLE = 'コンビニ人間'
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = 0
 const check = (name, ok, extra = '') => {
   if (!ok) failed++
@@ -37,7 +37,9 @@ const HELPERS = () => {
       host.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, isPrimary: true, pointerType: 'touch', pointerId: 1 }))
   }
   const frameRect = () => T().doc.defaultView.frameElement.getBoundingClientRect()
-  const onScreen = (r, edge = 90) => {  // `edge`: keep clear of the chrome bands
+  /** The chrome-toggle band (chromeBand.ts): 12% of the height, 112–160 px. */
+  window.__band = Math.min(160, Math.max(112, innerHeight * 0.12))
+  const onScreen = (r, edge = window.__band) => {  // `edge`: keep clear of the chrome bands
     const f = frameRect()
     const x = f.left + (r.left + r.right) / 2
     const y = f.top + (r.top + r.bottom) / 2
@@ -166,21 +168,22 @@ async function run(device, url) {
             .then(() => true, () => false)
           check(`${device}: the card fills in after downloading the dictionary from it`, got)
           await shot('downloaded')
-          await page.evaluate(() => window.__tapHost(5, innerHeight / 2))
+          await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
           await sleep(300)
           await page.keyboard.press('e')
           await sleep(900)
         }
         // Bars → Display → 横書き; the book re-opens.
-        await page.evaluate(() => window.__tapHost(innerWidth / 2, 30))
-        await sleep(400)
+        await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
+        await sleep(600)
         if (!(await page.$('button[aria-label="Display settings"]'))) {
-          await page.evaluate(() => window.__tapHost(innerWidth / 2, 30))
-          await sleep(400)
+          await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
+          await sleep(600) // a click within 450 ms of the bars appearing is a ghost click (isGhostClick)
         }
         await page.click('button[aria-label="Display settings"]')
-        await sleep(500)
-        await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '横書き').click())
+        const yoko = () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '横書き')
+        await page.waitForFunction(`!!(${yoko})()`, { timeout: 10_000 }) // the panel body loads on first open
+        await page.evaluate(`(${yoko})().click()`)
         await sleep(300)
         await page.keyboard.press('Escape')
         await sleep(2500)
@@ -228,7 +231,9 @@ async function run(device, url) {
           return {
             open: s.open,
             expanded: s.translationOpen,
-            matches: !!en && !!s.translation && s.translation === en.textContent.trim(),
+            // The card offers this unit's English (collapsed: the disclosure; expanded: its text).
+            matches: !!en && !!document.querySelector('.popup .tr-toggle') &&
+              (!s.translationOpen || document.querySelector('.popup .tr-text')?.textContent.trim() === en.textContent.trim()),
             needsDownload: s.needsDownload,
             text: !!document.querySelector('.popup .tr-text'),
             inView: !!card && card.left >= 0 && card.top >= 0 && card.right <= innerWidth && card.bottom <= innerHeight,
@@ -264,15 +269,24 @@ async function run(device, url) {
       await sleep(200)
       const s5 = await st()
       check(`${p}: 't' toggles the card's translation`, !s4.expanded && s5.expanded)
+      await page.keyboard.press('Tab')
+      await sleep(200)
+      const focused = await page.evaluate(() => !!document.activeElement?.closest('.popup'))
+      await page.keyboard.press('t')
+      await sleep(200)
+      const s6 = await st()
+      check(`${p}: Tab focuses the card, then 't' still toggles`, focused && s6.open && !s6.expanded, JSON.stringify({ focused, ...s6 }))
+      await page.keyboard.press('t')
+      await sleep(200)
 
       // Any tap dismisses; the same unit reopens expanded, another unit collapsed.
-      await page.evaluate(() => window.__tapHost(5, innerHeight / 2))
+      await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
       await sleep(300)
       check(`${p}: a tap dismisses the card (and the tint)`, !(await page.evaluate(() => window.__tsuzuri.dictState.open)) && !(await tinted()))
       await page.evaluate(({ x, y }) => window.__tapDoc(x, y), g)
       await sleep(500)
       check(`${p}: the same unit reopens with its translation open`, (await st()).expanded)
-      await page.evaluate(() => window.__tapHost(5, innerHeight / 2))
+      await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
       await sleep(300)
       const other = await page.evaluate((tz) => window.__findUnitGlyph(false, tz), g.tz)
       if (other) {
@@ -280,13 +294,20 @@ async function run(device, url) {
         await sleep(500)
         const so = await page.evaluate(() => ({ s: window.__tsuzuri.dictState.translationOpen, n: window.__tsuzuri.dictState.needsDownload }))
         check(`${p}: another unit opens collapsed (dictionary installed) or expanded (not)`, so.s === so.n, JSON.stringify(so))
-        await page.evaluate(() => window.__tapHost(5, innerHeight / 2))
+        await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
         await sleep(300)
       }
 
-      // Show-all: every unit on the page; the card has no translation; English taps are blank.
+      // 'e' with a card open closes it and shows all English, keeping the page.
+      await page.evaluate(({ x, y }) => window.__tapDoc(x, y), g)
+      await sleep(500)
+      await page.evaluate(() => window.__saveCentre())
       await page.keyboard.press('e')
       await sleep(900)
+      const ek = await page.evaluate(() => ({ open: window.__tsuzuri.dictState.open, kept: window.__centreOnScreen() }))
+      check(`${p}: 'e' with a card open closes it and keeps the page centre`, !ek.open && ek.kept !== false, JSON.stringify(ek))
+
+      // Show-all: every unit on the page; the card has no translation; English taps are blank.
       const allShown = await page.evaluate(() => [...window.__tsuzuri.doc.querySelectorAll('.tsuzuri-en')].every((e) => getComputedStyle(e).display === 'block'))
       check(`${p}: show-all shows every unit`, allShown)
       const ept = await page.evaluate((tz) => window.__englishPoint(tz), g.tz)
@@ -297,6 +318,17 @@ async function run(device, url) {
         check(`${p}: English tap in show-all is a blank tap`, !s3.open && s3.all === 'block', JSON.stringify(s3))
       }
       await shot(`${mode}-all-again`)
+      // The top-bar languages button keeps the page too (hide, then show again).
+      for (const label of ['Hide English', 'Show English']) {
+        if (!(await page.$(`button[aria-label="${label}"]`))) await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
+        await sleep(400)
+        await page.evaluate(() => window.__saveCentre())
+        await page.evaluate((l) => document.querySelector(`button[aria-label="${l}"]`)?.click(), label)
+        await sleep(900)
+        const kept = await page.evaluate(() => window.__centreOnScreen())
+        const pressed = await page.evaluate(() => document.querySelector('button[aria-pressed]')?.getAttribute('aria-pressed'))
+        check(`${p}: languages button '${label}' keeps the page centre`, kept !== false && pressed === String(label === 'Show English'), `${kept} ${pressed}`)
+      }
     }
   } finally {
     await browser.close()
