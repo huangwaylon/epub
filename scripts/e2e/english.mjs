@@ -175,10 +175,10 @@ async function run(device, url) {
         }
         // Bars → Display → 横書き; the book re-opens.
         await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
-        await sleep(400)
+        await sleep(600)
         if (!(await page.$('button[aria-label="Display settings"]'))) {
           await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
-          await sleep(400)
+          await sleep(600) // a click within 450 ms of the bars appearing is a ghost click (isGhostClick)
         }
         await page.click('button[aria-label="Display settings"]')
         const yoko = () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '横書き')
