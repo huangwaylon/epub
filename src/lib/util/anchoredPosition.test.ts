@@ -21,6 +21,7 @@ let placeAnchored: typeof import('./anchoredPosition').placeAnchored
 let placeNearWord: typeof import('./anchoredPosition').placeNearWord
 let roomNearWord: typeof import('./anchoredPosition').roomNearWord
 let wordAnchor: typeof import('./anchoredPosition').wordAnchor
+let chooseSide: typeof import('./anchoredPosition').chooseSide
 
 beforeAll(async () => {
   vi.stubGlobal('window', win)
@@ -28,7 +29,7 @@ beforeAll(async () => {
   vi.stubGlobal('getComputedStyle', () => ({
     getPropertyValue: (name: string) => insets[name] ?? '',
   }))
-  ;({ placeAnchored, placeNearWord, roomNearWord, wordAnchor } = await import('./anchoredPosition'))
+  ;({ placeAnchored, placeNearWord, roomNearWord, wordAnchor, chooseSide } = await import('./anchoredPosition'))
 })
 
 beforeEach(() => {
@@ -220,5 +221,19 @@ describe('wordAnchor', () => {
     const g = { left: 0, top: 0, right: 10, bottom: 10 }
     expect(wordAnchor([], g, true)).toBe(g)
     expect(wordAnchor([], null, true)).toBeNull()
+  })
+})
+
+describe('chooseSide', () => {
+  it('a cramped preferred side gives way to a roomier one', () => {
+    expect(chooseSide('after', 155, 600)).toBe('before') // a word near the bottom opens above
+    expect(chooseSide('before', 100, 400)).toBe('after')
+  })
+  it('enough room keeps the preferred side', () => {
+    expect(chooseSide('after', 300, 600)).toBe('after')
+  })
+  it('both cramped: the larger side', () => {
+    expect(chooseSide('after', 150, 180)).toBe('before')
+    expect(chooseSide('after', 180, 150)).toBe('after')
   })
 })

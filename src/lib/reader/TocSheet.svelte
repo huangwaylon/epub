@@ -4,30 +4,20 @@
   let {
     toc,
     currentId,
-    currentLabel,
     onnavigate,
   }: {
     toc: TocItem[]
     /** foliate's TOC item id for the current position (`relocate.tocItem`). */
     currentId?: number
-    /** Fallback match when the TOC carries no ids. */
-    currentLabel?: string
     onnavigate: (href: string) => void
   } = $props()
 
-  type Row = { key: string | number; id?: number; label: string; href?: string; depth: number }
-  function flatten(items: TocItem[], depth = 0, path = ''): Row[] {
-    const out: Row[] = []
-    items.forEach((it, i) => {
-      // Key on foliate's unique id: labels and hrefs repeat (e.g. two "挿絵" entries).
-      const pos = `${path}${i}`
-      out.push({ key: it.id ?? `p${pos}`, id: it.id, label: it.label?.trim() || '—', href: it.href, depth })
-      if (it.subitems?.length) out.push(...flatten(it.subitems, depth + 1, `${pos}.`))
-    })
-    return out
-  }
+  // foliate gives every TOC item a unique id (labels and hrefs repeat, e.g. two "挿絵").
+  type Row = { id?: number; label: string; href?: string; depth: number }
+  const flatten = (items: TocItem[], depth = 0): Row[] =>
+    items.flatMap((it) => [{ id: it.id, label: it.label?.trim() || '—', href: it.href, depth }, ...flatten(it.subitems ?? [], depth + 1)])
   const items = $derived(flatten(toc ?? []))
-  const isCurrent = (r: Row) => (currentId !== undefined && r.id !== undefined ? r.id === currentId : r.label === currentLabel)
+  const isCurrent = (r: Row) => currentId !== undefined && r.id === currentId
 
   // Mounted per open: scroll the current chapter into view.
   let navEl = $state<HTMLElement>()
@@ -41,7 +31,7 @@
   <p class="empty">This book has no table of contents.</p>
 {:else}
   <nav bind:this={navEl} aria-label="Table of contents">
-    {#each items as item (item.key)}
+    {#each items as item (item.id)}
       <button
         class="toc-row"
         class:current={isCurrent(item)}

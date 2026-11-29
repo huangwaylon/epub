@@ -125,3 +125,9 @@ export function roomNearWord(rect: AnchorRect, w: number, vertical: boolean, opt
   const below = vh - mBottom - rect.bottom - gap
   return opts.prefer === 'before' ? above : opts.prefer === 'after' ? below : Math.max(above, below)
 }
+
+/** The card's side: the preferred one, unless it has less than `minRoom` (where the card
+ *  collapses its Translation, DefineSession.placed) and the other side has more. */
+export function chooseSide(prefer: 'before' | 'after', roomPreferred: number, roomOther: number, minRoom = 220): 'before' | 'after' {
+  return roomPreferred < minRoom && roomOther > roomPreferred ? (prefer === 'after' ? 'before' : 'after') : prefer
+}

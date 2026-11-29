@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Sense } from '../../services/jp/lookupTypes'
-  import { placeNearWord, roomNearWord } from '../util/anchoredPosition'
+  import { chooseSide, placeNearWord, roomNearWord } from '../util/anchoredPosition'
   import { viewportSize } from '../../services/viewport'
   import { pitchKind, pitchLabel } from '../util/pitch'
   import type { DefineSession } from './defineCard.svelte'
@@ -59,42 +59,48 @@
   const posShown = (senses: Sense[], i: number) => senses[i].pos.length > 0 && (i === 0 || senses[i].pos.join() !== senses[i - 1].pos.join())
 
   // Place against the word on anchor changes and card resizes, before paint (hidden until
-  // placed). Horizontal text opens below the word, 縦書き beside the column (right, the text
-  // already read, then left, then above/below); the card keeps that side and its height is
-  // capped to the room there (it scrolls inside), so it never covers the word or jumps.
+  // placed). Horizontal text opens below the word (above when below is cramped), 縦書き beside
+  // the column (right, the text already read, then left, then above/below); the card keeps
+  // that side and its height is capped to the room there (it scrolls inside), so it never
+  // covers the word or jumps.
   let pos = $state<{ left: number; top: number } | null>(null)
-  let size = $state({ w: 0, h: 0 })
+  let maxH = $state(0) // in the style attribute: Svelte rewrites it whenever `pos` changes
+  let cardH = $state(0) // re-place on card resizes
   let side: 'before' | 'after' | undefined
   let placedKey = -1
   $effect(() => {
-    if (!session.open || !card) return void (pos = null)
-    const ro = new ResizeObserver(() => (size = { w: card!.offsetWidth, h: card!.offsetHeight }))
+    if (!session.open || !card) return void ((pos = null), (maxH = 0))
+    const ro = new ResizeObserver(() => (cardH = card!.offsetHeight))
     ro.observe(card)
     return () => ro.disconnect()
   })
   $effect(() => {
     const a = session.anchor
-    if (!session.open || !card || !a || !size.h) return
+    if (!session.open || !card || !a || !cardH) return
     const v = session.vertical
     const fresh = placedKey !== session.key
     if (fresh) side = undefined
-    const w = card.offsetWidth // this card's, not the previous card's `size`
-    const opts = { gap: 16, margin: 12, prefer: side ?? (v ? undefined : ('after' as const)) }
-    let room = roomNearWord(a, w, v, opts)
-    // A side with too little room left (a short card opened in a narrow gap) gives way.
-    if (room < 140 && opts.prefer) {
-      side = opts.prefer = undefined
-      room = roomNearWord(a, w, v, opts)
+    const w = card.offsetWidth // this card's, not the previous card's
+    const room = (prefer?: 'before' | 'after') => roomNearWord(a, w, v, { gap: 16, margin: 12, prefer })
+    let prefer = side ?? (v ? undefined : ('after' as const))
+    // A cramped side (a word near the bottom) gives way to a roomier one.
+    if (prefer) {
+      const chosen = chooseSide(prefer, room(prefer), room(prefer === 'after' ? 'before' : 'after'))
+      if (chosen !== side) side = undefined
+      prefer = chosen
     }
+    const opts = { gap: 16, margin: 12, prefer }
+    const r = room(prefer)
     const cap = Math.max(0.46 * viewportSize().h, Math.min(320, viewportSize().h - 24))
-    card.style.maxHeight = `${Math.floor(Math.max(120, Math.min(cap, room)))}px`
+    maxH = Math.floor(Math.max(120, Math.min(cap, r)))
+    card.style.maxHeight = `${maxH}px` // now, for the height measured below
     const p = placeNearWord(a, w, card.offsetHeight, v, opts)
     // The side locks with the first result: a small loading card fits in a narrow gap the
     // result would then be squeezed into.
     if (!loading) side ??= v && p.left >= a.right ? 'after' : v && p.left + w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
     pos = p
     placedKey = session.key
-    if (fresh) session.placed(room)
+    if (fresh) session.placed(r)
   })
 </script>
 
@@ -102,7 +108,7 @@
   <div
     bind:this={card}
     class="popup"
-    style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{pos ? '' : ' opacity:0; pointer-events:none'}"
+    style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px;{maxH ? ` max-height:${maxH}px;` : ''}{pos ? '' : ' opacity:0; pointer-events:none'}"
     role="region"
     aria-label={first?.headword ?? 'Dictionary'}
   >

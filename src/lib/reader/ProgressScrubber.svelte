@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   // Drag arms past an 8px (touch) / 4px (mouse) dead-zone and seeks on release; a tap only flashes.
   let {
     fraction = 0,
@@ -24,16 +24,29 @@
   let scrubbing = $state(false)
   let flashing = $state(false)
   let previewFraction = $state(0)
+  /** Released, the seek not landed yet: keep the preview until `fraction` moves (no snap-back). */
+  let pending = $state(false)
 
   let armed = false
   let startX = 0
   let armThreshold = 8
   let flashTimer: number | undefined
+  let pendingTimer: number | undefined
 
-  const shown = $derived(scrubbing ? previewFraction : fraction)
+  const previewing = $derived(scrubbing || pending)
+  const shown = $derived(previewing ? previewFraction : fraction)
   const pct = $derived(Math.round(shown * 100))
   // Caption, bubble and aria share one source: the preview while dragging, else the current spot.
-  const label = $derived(scrubbing && labelAt ? labelAt(shown) : sectionLabel)
+  const label = $derived(previewing && labelAt ? labelAt(shown) : sectionLabel)
+
+  $effect(() => {
+    void fraction // the seek landed (or anything else moved the page)
+    untrack(() => endPending())
+  })
+  function endPending() {
+    clearTimeout(pendingTimer)
+    pending = false
+  }
 
   function fractionFromX(clientX: number): number {
     const r = track?.getBoundingClientRect()
@@ -48,7 +61,7 @@
     armed = true
     startX = e.clientX
     armThreshold = e.pointerType === 'mouse' ? 4 : 8
-    previewFraction = fraction
+    previewFraction = shown // a seek still landing: from its target
     if (flashTimer) {
       clearTimeout(flashTimer)
       flashing = false
@@ -77,7 +90,10 @@
     }
     if (scrubbing) {
       scrubbing = false
-      onseek?.(fractionFromX(e.clientX))
+      previewFraction = fractionFromX(e.clientX)
+      pending = true
+      pendingTimer = window.setTimeout(endPending, 1500) // a seek that moves nothing
+      onseek?.(previewFraction)
     } else {
       flashing = true
       flashTimer = window.setTimeout(() => (flashing = false), 650)
@@ -91,7 +107,8 @@
 
   // Hiding the chrome unmounts the scrubber while a flash timer may be pending.
   onDestroy(() => {
-    if (flashTimer) clearTimeout(flashTimer)
+    clearTimeout(flashTimer)
+    clearTimeout(pendingTimer)
   })
 
   // Up/Down step one page; Home/End jump. Left/Right bubble to the reader's goLeft/goRight,
@@ -111,7 +128,7 @@
 <div class="scrubber" class:active={scrubbing} role="presentation" onclick={(e) => e.stopPropagation()}>
   <div class="lane" dir={rtl ? 'rtl' : 'ltr'}>
     <div bind:this={track} class="track meter">
-      <div class:live={scrubbing} style="width:{shown * 100}%"></div>
+      <div class:live={previewing} style="width:{shown * 100}%"></div>
     </div>
     <div class="thumb" class:show={scrubbing || flashing} style="inset-inline-start:{shown * 100}%"></div>
     {#if scrubbing}

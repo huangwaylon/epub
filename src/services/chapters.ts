@@ -38,3 +38,18 @@ export function chapterAt(starts: ChapterStart[], f: number): string {
   for (const c of starts) if (c.start <= f + 1e-6) label = c.label
   return label
 }
+
+/** The spine section containing book fraction `f` (`fractions`: section starts, then 1). */
+export function sectionAt(fractions: number[], f: number): number {
+  let i = 0
+  while (i < fractions.length - 2 && fractions[i + 1] <= f + 1e-6) i++
+  return i
+}
+
+/** The scrubber preview's chapter at `f`. In the current section, the live label (foliate's
+ *  `tocItem`, which tells apart entries inside one section); elsewhere the section's first
+ *  entry: `chapterStarts` has no position within a section (a known limitation). */
+export function previewLabel(starts: ChapterStart[], fractions: number[], f: number, here: number, hereLabel: string): string {
+  if (hereLabel && fractions.length > 1 && sectionAt(fractions, f) === sectionAt(fractions, here)) return hereLabel
+  return chapterAt(starts, f)
+}
