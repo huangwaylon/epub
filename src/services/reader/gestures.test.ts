@@ -108,13 +108,42 @@ const pt = (screenX: number, timeStamp: number, extra: Record<string, unknown> =
   ({ isPrimary: true, pointerType: 'touch', button: 0, ctrlKey: false, screenX, screenY: 0, timeStamp, ...extra })
 
 describe('trackGestures', () => {
-  function setup(crosses: boolean) {
+  function setup(crosses: boolean, extra: { canSwipeEarly?: () => boolean; shouldIgnoreUp?: () => boolean } = {}) {
     const t = new EventTarget()
     const turns: Side[] = []
     const taps: unknown[] = []
-    trackGestures(t, { turn: (s) => turns.push(s), crosses: () => crosses, onTap: (e) => taps.push(e) }, new AbortController().signal)
+    trackGestures(t, { turn: (s) => turns.push(s), crosses: () => crosses, onTap: (e) => taps.push(e), ...extra }, new AbortController().signal)
     return { t, turns, taps }
   }
+  it('pointercancel commits a decided crossing swipe, and never taps', () => {
+    const { t, turns, taps } = setup(true)
+    fire(t, 'pointerdown', pt(500, 0))
+    fire(t, 'pointermove', pt(440, 50))
+    fire(t, 'pointercancel', pt(440, 60))
+    fire(t, 'pointerup', pt(440, 70))
+    expect(turns).toEqual(['right'])
+    expect(taps).toEqual([])
+    const b = setup(false)
+    fire(b.t, 'pointerdown', pt(500, 0))
+    fire(b.t, 'pointercancel', pt(500, 30))
+    fire(b.t, 'pointerup', pt(500, 60))
+    expect(b.turns).toEqual([])
+    expect(b.taps).toEqual([])
+  })
+  it('canSwipeEarly=false defers the swipe to the lift', () => {
+    const { t, turns } = setup(false, { canSwipeEarly: () => false })
+    fire(t, 'pointerdown', pt(500, 0))
+    fire(t, 'pointermove', pt(440, 50))
+    expect(turns).toEqual([])
+    fire(t, 'pointerup', pt(430, 80))
+    expect(turns).toEqual(['right'])
+  })
+  it('shouldIgnoreUp suppresses the tap', () => {
+    const { t, taps } = setup(false, { shouldIgnoreUp: () => true })
+    fire(t, 'pointerdown', pt(500, 0))
+    fire(t, 'pointerup', pt(500, 90))
+    expect(taps).toEqual([])
+  })
   it('a quick touch swipe turns on the move, not again on lift', () => {
     const { t, turns } = setup(false)
     fire(t, 'pointerdown', pt(500, 0))

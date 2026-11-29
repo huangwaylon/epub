@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { chapterStarts, chapterAt } from './chapters'
+import { chapterStarts, chapterAt, sectionAt, previewLabel } from './chapters'
 import type { TocItem } from './reader/types'
 
 const TOC: TocItem[] = [
@@ -66,5 +66,22 @@ describe('chapterAt', () => {
     expect(chapterAt(starts, 0.95)).toBe('Afterword')
     expect(chapterAt([], 0.5)).toBe('')
     expect(chapterAt([{ start: 0.1, label: 'One' }], 0)).toBe('') // before the first chapter
+  })
+})
+
+describe('previewLabel', () => {
+  const starts = chapterStarts(TOC, FRACTIONS, resolve)
+  it('sectionAt maps a fraction to its section, the end to the last', () => {
+    expect([0, 0.05, 0.1, 0.49, 0.5, 0.95, 1].map((f) => sectionAt(FRACTIONS, f))).toEqual([0, 0, 1, 1, 2, 4, 4])
+  })
+  it('inside the current section, the live label (Chapter 1 shares Part One’s section)', () => {
+    expect(previewLabel(starts, FRACTIONS, 0.4, 0.3, 'Chapter 1')).toBe('Chapter 1')
+  })
+  it('elsewhere, the first entry of that section', () => {
+    expect(previewLabel(starts, FRACTIONS, 0.6, 0.3, 'Chapter 1')).toBe('Chapter 2')
+    expect(previewLabel(starts, FRACTIONS, 0.2, 0.6, 'Chapter 2')).toBe('Part One')
+  })
+  it('no live label falls back to the chapter starts', () => {
+    expect(previewLabel(starts, FRACTIONS, 0.4, 0.3, '')).toBe('Part One')
   })
 })

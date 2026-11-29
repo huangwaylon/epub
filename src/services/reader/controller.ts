@@ -28,9 +28,47 @@ function attempt<T>(f: () => T): T | undefined {
   }
 }
 
-/** A cover / illustration page: an image and next to no text. */
-const isImageOnly = (body: HTMLElement | null) =>
-  !!body?.querySelector('img, svg, image') && (body.textContent ?? '').trim().length < 20
+const WORD = /\p{L}/u // kana, kanji, latin…
+const NOT_READING = new Set(['rt', 'rp', 'script', 'style'])
+
+/** Any reading text (a letter outside furigana and the book's English) under `n`. */
+function hasWords(n: Node): boolean {
+  for (let c = n.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 3 ? WORD.test((c as Text).data) : c.nodeType === 1 && reads(c as Element) && hasWords(c)) return true
+  }
+  return false
+}
+const reads = (el: Element) => !NOT_READING.has(el.localName) && !/(?:^|\s)tsuzuri-en(?:\s|$)/.test(el.getAttribute('class') ?? '')
+
+/** A picture, not an inline gaiji or ornament (class "gaiji", or under ~2em = 64px both ways).
+ *  Natural / attribute size: at `load` the iframe is still display:none, so there's no box. */
+function isPicture(el: Element): boolean {
+  if (/(?:^|\s)gaiji(?:\s|$)/.test(el.getAttribute('class') ?? '')) return false
+  const img = el as HTMLImageElement
+  const w = img.naturalWidth || parseFloat(el.getAttribute('width') ?? '')
+  const h = img.naturalHeight || parseFloat(el.getAttribute('height') ?? '')
+  return !(w < 64 && h < 64) // unknown (NaN): a picture
+}
+
+/** A cover / illustration page: a picture and no words. */
+export function isImageOnly(body: Element | null): boolean {
+  if (!body) return false
+  const pictures = [...body.getElementsByTagName('img'), ...body.getElementsByTagName('svg')]
+  return pictures.some(isPicture) && !hasWords(body)
+}
+
+/** Effective page direction: a forced writing mode decides it; on 'auto' the spine's, raised
+ *  to rtl once a section turns out 縦書き (a spine without page-progression-direction), never
+ *  lowered again (a mixed book must not flap). */
+export function deriveBookDir(
+  writingMode: ReaderSettings['writingMode'],
+  spineDir: string | null | undefined,
+  vertical: boolean,
+  current: 'ltr' | 'rtl' = 'ltr',
+): 'ltr' | 'rtl' {
+  if (writingMode !== 'auto') return writingMode === 'vertical' ? 'rtl' : 'ltr'
+  return spineDir === 'rtl' || current === 'rtl' || (!spineDir && vertical) ? 'rtl' : 'ltr'
+}
 
 /**
  * Owns the <foliate-view> for one open book: open, layout and appearance, and the wiring
@@ -44,6 +82,9 @@ export class ReaderController {
   #settings: ReaderSettings
   lastCFI = ''
   bookDir: 'ltr' | 'rtl' = 'ltr'
+  /** The spine's own page-progression-direction (foliate: null when absent), captured at
+   *  open: `#setBookDir` overwrites `book.dir`, so it can't be read back afterwards. */
+  #spineDir: string | null = null
   #docIndex = new WeakMap<Document, number>()
   #vertical = false
   #imageOnly = false
@@ -95,6 +136,7 @@ export class ReaderController {
     if (lastCFI) this.lastCFI = lastCFI // nearest-first hint for the first highlight sweep
     await this.view.open(file)
     if (this.#destroyed) return this.#closeBook()
+    this.#spineDir = this.view.book?.dir ?? null
     this.#vertical = this.#expectVertical()
     this.#setBookDir()
     this.#english.detect()
@@ -115,12 +157,12 @@ export class ReaderController {
     }
   }
 
-  /** Effective direction: a forced writing mode decides it, else the spine. Mirrored to
-   *  `book.dir`, which foliate's goLeft/goRight read. */
-  #setBookDir(): void {
-    const wm = this.#settings.writingMode
+  /** `deriveBookDir` from the captured `#spineDir`, written over `book.dir` (foliate's
+   *  goLeft/goRight read it), so after open() `book.dir` is the effective direction, not the
+   *  spine's. Called from open() and the load handler only. */
+  #setBookDir(vertical = false): void {
+    this.bookDir = deriveBookDir(this.#settings.writingMode, this.#spineDir, vertical, this.bookDir)
     const book = this.view.book
-    this.bookDir = wm === 'vertical' ? 'rtl' : wm === 'horizontal' ? 'ltr' : book?.dir === 'rtl' ? 'rtl' : 'ltr'
     if (book) book.dir = this.bookDir
   }
 
@@ -129,7 +171,7 @@ export class ReaderController {
   #expectVertical(): boolean {
     const wm = this.#settings.writingMode
     if (wm !== 'auto') return wm === 'vertical'
-    if (this.view.book?.dir !== 'rtl') return false
+    if (this.#spineDir !== 'rtl') return false
     const lang = this.view.book?.metadata?.language
     return /^ja(?:-|_|$)/i.test(String((Array.isArray(lang) ? lang[0] : lang) ?? ''))
   }
@@ -161,6 +203,7 @@ export class ReaderController {
       if (imageOnly) doc.documentElement.setAttribute('data-tsz-imageonly', '')
       const el = doc.body ?? doc.documentElement
       const vertical = !!attempt(() => doc.defaultView.getComputedStyle(el).writingMode.startsWith('vertical'))
+      if (vertical) this.#setBookDir(true) // the UI re-reads bookDir on the relocate that follows
       this.#applyPageProgression(doc, vertical || imageOnly)
       if (vertical !== this.#vertical || imageOnly !== this.#imageOnly) {
         this.#vertical = vertical
@@ -222,8 +265,9 @@ export class ReaderController {
   applyAppearance(s: ReaderSettings): void {
     this.#settings = s
     const keep = this.#english.setShowAll(s.showEnglish)
-    this.#applyLayout(s)
+    // Styles first: the layout write renders, and must lay out with the new stylesheet.
     this.view.renderer?.setStyles?.(appearanceCSS(s, readThemeTokens()))
+    this.#applyLayout(s)
     this.#english.keepPage(keep)
   }
 

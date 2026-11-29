@@ -16,7 +16,7 @@ selection, highlights, 縦書き layout, English. Read before touching `src/vend
 | `services/reader/index.ts`, `types.ts` | Public API (`services/reader`) and shared types |
 | `lib/reader/Reader.svelte` | Reader screen; wires the controller to the UI (§8, §11) |
 | `lib/reader/defineCard.svelte.ts` | `DefineSession`: the dictionary card's state (§8, §11) |
-| `services/chapters.ts`, `services/cfi.ts` | Pure TOC helpers (`chapterStarts`, `chapterAt`); CFI helpers (`nearestFirst`, `cfiWithinPage`, `byReadingOrder`) |
+| `services/chapters.ts`, `services/cfi.ts` | Pure TOC helpers (`chapterStarts`, `chapterAt`, `previewLabel`); CFI helpers (`nearestFirst`, `cfiWithinPage`, `byReadingOrder`) |
 | `services/translation.ts` | `.tsuzuri-en` and selection helpers (`unitEnglish`, `clampOutOfEnglish`, `normalizeTextRange`, `selectionText`, `frameRectToTop`, `packageHasEnglish`, …) (§4a, §10) |
 | `lib/util/chromeBand.ts`, `lib/util/anchoredPosition.ts` | Edge-band test (§8); card / toolbar placement (§11) |
 | `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`), `paginator.js`, `epub.js` (loader, content sandbox), `overlayer.js` (SVG highlights), `epubcfi.js` |
@@ -77,7 +77,7 @@ Listeners sit on the host element on `#ac` (aborted by `destroy()`).
 | Event | Handler |
 | --- | --- |
 | `relocate` | A collapsed range (a re-anchor mid-crossing) is dropped; `atEnd` → fraction 1; an identical cfi+fraction (2–3 per relayout) is deduped; then `onRelocate({cfi, fraction, tocItem})`. No `reason`: intent comes from the gesture side (`onTurn`, jumps). |
-| `load` `{doc, index}` | Record `doc → index`; `EnglishState.onLoad`; `#applyIntendedWritingMode` (§5c); mark image-only pages (`data-tsz-imageonly`, horizontal); `#applyPageProgression` (§5b); re-run `#applyLayout` if the axis changed; iframe `tabIndex = -1` (keys are forwarded); `#attachDocument`. |
+| `load` `{doc, index}` | Record `doc → index`; `EnglishState.onLoad`; `#applyIntendedWritingMode` (§5c); mark image-only pages (`isImageOnly`: a picture — not a gaiji or an image under 64 px — and no letters outside furigana/English; `data-tsz-imageonly`, horizontal); on `'auto'`, a 縦書き section raises `bookDir` to rtl (`deriveBookDir`; never lowered); `#applyPageProgression` (§5b); re-run `#applyLayout` if the axis changed; iframe `tabIndex = -1` (keys are forwarded); `#attachDocument`. |
 | `create-overlay` `{index}` | `HighlightPainter.drawSections` (§9). The opening section paints this way too. |
 | `draw-annotation` | `Overlayer.highlight` in `HIGHLIGHT_HEX` (English excluded by patch 11). The only place a highlight is painted. |
 | `link` / `external-link` | `onLink` (an internal jump: bars and overlays close); `onExternalLink(href)` (foliate's `window.open` cancelled; a toast offers **Open**). |
@@ -91,7 +91,7 @@ nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`
 
 | Method | Behaviour |
 | --- | --- |
-| `applyAppearance(s)` | `EnglishState.setShowAll` → the private `#applyLayout` (`layoutFor` attributes, changed ones only; §5a) → `renderer.setStyles(appearanceCSS(…))` → `keepPage` (§4, §4a). |
+| `applyAppearance(s)` | `EnglishState.setShowAll` → `renderer.setStyles(appearanceCSS(…))` → the private `#applyLayout` (`layoutFor` attributes, changed ones only; renders once, with the new stylesheet; §5a) → `keepPage` (§4, §4a). |
 | `goLeft()` / `goRight()` / `goForward()` / `goBackward()` | `onTurn`, then `PageTurner.turn` (§6); forward/backward map reading order onto left/right. |
 | `goTo(target)` / `goToFraction(f)` | Latest target wins (a pending turn is dropped); not animated. |
 | `highlightAt(doc, x, y)` | The saved highlight under an iframe-local point (`overlayer.hitTest`) → `{cfi, range}` or `null`. |
@@ -110,7 +110,8 @@ py, pointerType}`: iframe-local coords for the caret APIs, top-window coords for
 band; `doc` is `null` for a margin tap. A tap on `a[href]` isn't reported (foliate's link).
 
 **`open()`:** `view.open` → `#expectVertical()`, `#setBookDir()` (a forced writing mode
-decides it, else the spine; mirrored to `book.dir`, which foliate's `goLeft`/`goRight` read),
+decides it, else the spine, raised to rtl when a section loads 縦書き — a spine without
+`page-progression-direction`; mirrored to `book.dir`, which foliate's `goLeft`/`goRight` read),
 `EnglishState.detect()` → `#wireView()` → appearance + layout (before `init`, so the first
 paint is right) → host gestures → `view.init`. An `open()` resolving after `destroy()` closes
 the Book it made. A writing-mode change is a **rebuild**: `Reader.svelte` destroys the
@@ -373,9 +374,9 @@ progress per relocate (a debounced write is lost to a reload).
 `currentSnippet()`. The ribbon sits on the fore-edge corner (`controller.bookDir`).
 
 **Card placement** (`DictionaryPopup`, `placeNearWord` / `roomNearWord`, gap 16, margin 12):
-horizontal text below the word, else above; 縦書き beside the column (right, the text already
-read, then left; neither fits, e.g. phone portrait: above/below). The side locks with the first
-result (a side with under 140 px of room gives way) and the height is capped (floored) to that
+horizontal text below the word, above when below has under 220 px and above has more (`chooseSide`, the Translation-collapse threshold, applied only until the side locks); 縦書き beside the column (right, the text already
+read, then left; neither fits, e.g. phone portrait: above/below, as `placeNearWord` picks). The side locks with the first
+result and the height is capped (floored) to that
 side's room, so a growing card scrolls inside and never covers the word or jumps.
 
 Lookup worker: [japanese.md](japanese.md) §6. Sheet bodies load on first open (Reload on chunk

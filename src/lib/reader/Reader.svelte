@@ -14,7 +14,7 @@
   import { ReaderController, prefetchEngine } from '../../services/reader'
   import type { RelocateDetail, TapInfo, SelectionInfo, TocItem } from '../../services/reader'
   import { cfiWithinPage } from '../../services/cfi'
-  import { chapterStarts, chapterAt, type ChapterStart } from '../../services/chapters'
+  import { chapterStarts, previewLabel, type ChapterStart } from '../../services/chapters'
   import { selectionIsEnglish } from '../../services/translation'
   import { extractTextAt } from '../../services/jp/extract'
   import { lookupOutcome, warmupLookup, disposeLookup, pingLookup } from '../../services/jp/lookupClient'
@@ -49,8 +49,9 @@
   let fraction = $state(0)
   let sectionLabel = $state('')
   let currentTocId = $state<number | undefined>(undefined)
-  let toc = $state<TocItem[]>([])
+  let toc = $state.raw<TocItem[]>([])
   let chapters: ChapterStart[] = []
+  let sectionFractions: number[] = []
   let vertical = $state(false)
   let rtlBook = $state(false)
   /** The open book carries English (reported once per open). */
@@ -74,7 +75,7 @@
     controller: () => controller,
     addHighlight,
   })
-  /** When the last define opened: a mouse double-click's second press must not dismiss it. */
+  /** When the last card opened: a mouse double-click's second press must not dismiss it. */
   let definedAt = 0
 
   // Persist progress only after the user moved: startup relocations can report a bogus
@@ -89,6 +90,7 @@
     currentTocId = d.tocItem?.id
     sectionLabel = d.tocItem?.label ?? ''
     vertical = controller?.vertical ?? false
+    rtlBook = controller?.bookDir === 'rtl' // raised once a spine without a direction turns out 縦書き
     maybeHintSideways() // the opening page may be a horizontal cover
     if (!Number.isFinite(d.fraction)) return
     fraction = d.fraction
@@ -227,8 +229,10 @@
     const { doc, px, py } = info
     const hit = doc ? controller?.highlightAt(doc, info.ix, info.iy) : null
     if (session.define(info, hit?.cfi)) definedAt = now
-    else if (hit) session.showHighlight(hit)
-    else if (inChromeToggleBand(py, viewportSize().h)) {
+    else if (hit) {
+      session.showHighlight(hit)
+      definedAt = now
+    } else if (inChromeToggleBand(py, viewportSize().h)) {
       chromeVisible = !chromeVisible
       if (chromeVisible && !mouse) chromeShownAt = now
       return
@@ -247,12 +251,14 @@
     const t = e.target as Element | null
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey
     const k = e.key.toLowerCase()
+    // A held t/e toggles once, not on every auto-repeat (each one relayouts and saves).
     if (plain && session.open && (k === 't' || (k === 'e' && hasEnglish))) {
       e.preventDefault()
+      if (e.repeat) return
       return k === 't' ? session.toggleTranslation() : toggleEnglish()
     }
-    if (t?.closest?.('.popup') && e.key !== 'Escape') return // keys scroll the focused card
     if (undoFromKeyboard(e)) return
+    if (t?.closest?.('.popup') && e.key !== 'Escape') return // keys scroll the focused card
     if (status !== 'ready' || !controller || e.defaultPrevented) return
     if (!plain || anySheetOpen) return // a sheet owns the keyboard
     if (t?.closest?.('input, textarea, select, [contenteditable]')) return
@@ -277,12 +283,14 @@
         return
       case 'Tab':
         if (session.open) session.focus = true
-        else if (!chromeVisible) chromeVisible = true
-        else return
+        else if (!chromeVisible) {
+          dismissOverlay() // the selection toolbar would float over the bars' sheets
+          chromeVisible = true
+        } else return
         return e.preventDefault()
     }
     if (MODIFIERS.has(e.key) || dismissOverlay()) return
-    if (k === 'e' && hasEnglish) toggleEnglish()
+    if (k === 'e' && hasEnglish && !e.repeat) toggleEnglish()
   }
 
   function turnByKey(e: KeyboardEvent, go: () => Promise<void>) {
@@ -369,9 +377,8 @@
     // A Show English toggle during open was skipped by its effect; restyle only then.
     if (settings.showEnglish !== englishAtOpen) c.applyAppearance(settings)
     toc = c.view.book?.toc ?? []
-    rtlBook = c.bookDir === 'rtl'
-    vertical = c.vertical
-    chapters = chapterStarts(toc, c.view.getSectionFractions(), (h) => c.view.book.resolveHref(h))
+    sectionFractions = c.view.getSectionFractions()
+    chapters = chapterStarts(toc, sectionFractions, (h) => c.view.book.resolveHref(h))
     maybeHintSideways()
   }
 
@@ -396,8 +403,11 @@
     if (session.open && hintId && toast.current?.id === hintId) dismissToast()
   })
   function showFirstHint() {
-    if (localStorage.getItem('tsuzuri:hinted')) return
-    localStorage.setItem('tsuzuri:hinted', '1')
+    // Storage can throw (disabled, quota): a successful open must not become an error.
+    try {
+      if (localStorage.getItem('tsuzuri:hinted')) return
+      localStorage.setItem('tsuzuri:hinted', '1')
+    } catch {}
     hintId = showToast({
       message:
         tapVerb() === 'Click'
@@ -524,7 +534,7 @@
     >
       <button class="icon-btn" onclick={() => (tocOpen = true)} aria-label="Contents"><Icon name="list" /></button>
       <div class="progress">
-        <ProgressScrubber {fraction} {sectionLabel} labelAt={(f) => chapterAt(chapters, f)} onseek={seek} onstep={step} rtl={rtlBook} />
+        <ProgressScrubber {fraction} {sectionLabel} labelAt={(f) => previewLabel(chapters, sectionFractions, f, fraction, sectionLabel)} onseek={seek} onstep={step} rtl={rtlBook} />
       </div>
       <button class="icon-btn" class:on={isBookmarked} onclick={toggleBookmark} aria-label={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}>
         <Icon name="bookmark" fill={isBookmarked} />
@@ -544,7 +554,7 @@
 
 <Sheet bind:open={tocOpen} title="Contents">
   {#await import('./TocSheet.svelte') then m}
-    <m.default {toc} currentId={currentTocId} currentLabel={sectionLabel} onnavigate={jumpTo} />
+    <m.default {toc} currentId={currentTocId} onnavigate={jumpTo} />
   {:catch}{@render loadFailed()}
   {/await}
 </Sheet>
