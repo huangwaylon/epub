@@ -20,6 +20,7 @@ const win = {
 let placeAnchored: typeof import('./anchoredPosition').placeAnchored
 let placeNearWord: typeof import('./anchoredPosition').placeNearWord
 let roomNearWord: typeof import('./anchoredPosition').roomNearWord
+let wordAnchor: typeof import('./anchoredPosition').wordAnchor
 
 beforeAll(async () => {
   vi.stubGlobal('window', win)
@@ -27,7 +28,7 @@ beforeAll(async () => {
   vi.stubGlobal('getComputedStyle', () => ({
     getPropertyValue: (name: string) => insets[name] ?? '',
   }))
-  ;({ placeAnchored, placeNearWord, roomNearWord } = await import('./anchoredPosition'))
+  ;({ placeAnchored, placeNearWord, roomNearWord, wordAnchor } = await import('./anchoredPosition'))
 })
 
 beforeEach(() => {
@@ -146,5 +147,54 @@ describe('roomNearWord', () => {
     win.innerHeight = 852
     const narrow = { left: 180, top: 300, right: 204, bottom: 372 }
     expect(roomNearWord(narrow, 369, true, { gap: 16, margin: 12, prefer: 'before' })).toBe(300 - 12 - 16)
+  })
+})
+
+describe('placement defaults', () => {
+  const word = { left: 600, top: 300, right: 624, bottom: 372 }
+
+  it("horizontal: the card's initial prefer 'after' goes below even with room above", () => {
+    expect(placeNearWord(word, 300, 160, false, { gap: 16, prefer: 'after' }).top).toBe(372 + 16)
+  })
+
+  it('vertical: with no side chosen yet, left of the column first', () => {
+    expect(placeNearWord(word, 300, 160, true, { gap: 16 }).left).toBe(600 - 16 - 300)
+  })
+
+  it('vertical: a multi-column selection gets a toolbar beside it, horizontally disjoint', () => {
+    const sel = { left: 420, top: 120, right: 760, bottom: 700 } // 8 columns of 縦書き
+    const p = placeNearWord(sel, 220, 52, true, { gap: 12, prefer: 'after' })
+    expect(p.left + 220 <= sel.left || p.left >= sel.right).toBe(true)
+  })
+
+  it('a near-full-width card on a phone keeps equal gutters', () => {
+    win.innerWidth = 393
+    win.innerHeight = 852
+    for (const cx of [20, 200, 380]) {
+      const p = placeNearWord({ left: cx, top: 400, right: cx + 20, bottom: 420 }, 369, 160, false, { margin: 12 })
+      expect(p.left).toBe(12)
+    }
+  })
+})
+
+describe('wordAnchor', () => {
+  const colA = { left: 600, top: 700, right: 624, bottom: 800 } // the word's first column
+  const colB = { left: 560, top: 60, right: 584, bottom: 100 } // …continued in the next one
+
+  it("keeps only the tapped glyph's column (縦書き) or line", () => {
+    expect(wordAnchor([colA, colB], { left: 600, top: 760, right: 624, bottom: 784 }, true)).toEqual(colA)
+    expect(wordAnchor([colA, colB], { left: 560, top: 70, right: 584, bottom: 94 }, true)).toEqual(colB)
+    const l1 = { left: 900, top: 100, right: 1000, bottom: 130 }
+    const l2 = { left: 100, top: 140, right: 140, bottom: 170 }
+    expect(wordAnchor([l1, l2], { left: 110, top: 142, right: 130, bottom: 168 }, false)).toEqual(l2)
+  })
+
+  it('unions the parts, or falls back to the glyph', () => {
+    const a = { left: 100, top: 100, right: 120, bottom: 130 }
+    const b = { left: 120, top: 98, right: 160, bottom: 128 }
+    expect(wordAnchor([a, b], null, false)).toEqual({ left: 100, top: 98, right: 160, bottom: 130 })
+    const g = { left: 0, top: 0, right: 10, bottom: 10 }
+    expect(wordAnchor([], g, true)).toBe(g)
+    expect(wordAnchor([], null, true)).toBeNull()
   })
 })

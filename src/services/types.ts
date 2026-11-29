@@ -1,32 +1,21 @@
-/** Persisted data model (IndexedDB, see storage/db.ts; EPUB bytes live in OPFS). */
-
-/** Writing-mode override the reader can apply on top of what the EPUB declares. */
 export type WritingModePref = 'auto' | 'horizontal' | 'vertical'
-
-/** A concrete palette: what `<html data-theme>` is actually set to (see app.css). */
 export type ResolvedTheme = 'light' | 'sepia' | 'dark'
+export type ThemeName = 'auto' | ResolvedTheme // 'auto' follows the OS colour scheme
 
-/** The theme *preference*. 'auto' follows the OS (`prefers-color-scheme`): light ↔ dark. */
-export type ThemeName = 'auto' | ResolvedTheme
-
-/** A shelf entry. */
 export interface BookMeta {
   id: string // sha-256 of the file bytes
   title: string
   author: string
   language: string // BCP-47 tag from the EPUB, e.g. "ja"
-  /** Page-progression direction declared by the EPUB ('rtl' for most vertical JP novels). */
-  dir: 'ltr' | 'rtl'
+  dir: 'ltr' | 'rtl' // the EPUB's page-progression direction
   cover?: Blob
-  /** Bundled books only: the catalog slug, stable across rebuilds (the id is not). */
-  slug?: string
+  slug?: string // bundled books: the catalog slug, stable across rebuilds (the id is not)
   fileName: string
   fileSize: number
   addedAt: number
   lastOpenedAt: number
 }
 
-/** Where the reader was last left off, per book. */
 export interface ReadingProgress {
   bookId: string
   cfi: string // EPUB CFI from foliate's `relocate` event
@@ -35,24 +24,22 @@ export interface ReadingProgress {
   updatedAt: number
 }
 
-/** The single highlight colour; reads well behind text at the overlay's ~0.3 opacity. */
 export const HIGHLIGHT_HEX = '#ffd54a'
 
-/** A highlight or bookmark, anchored by CFI so it survives reflow / font changes. */
+/** A highlight or bookmark, anchored by CFI. A highlight with a `headword` is a saved WORD
+ *  (from a dictionary card); without one it is a PASSAGE (drag-selected text). */
 export interface Annotation {
   id: string
   bookId: string
   kind: 'highlight' | 'bookmark'
   cfi: string
-  /** Selected text (highlights) or a short context snippet (bookmarks). */
   text: string
-  note?: string
-  /** TOC label of the containing section, for grouping in the panel. */
+  /** Dictionary form of the looked-up word (e.g. 食べる for 食べた); word records only. */
+  headword?: string
   sectionLabel?: string
   createdAt: number
 }
 
-/** Per-reader appearance preferences (global, not per-book). */
 export interface ReaderSettings {
   theme: ThemeName
   fontScale: number // 1 = 100%
@@ -60,13 +47,11 @@ export interface ReaderSettings {
   marginScale: number // multiplies the base page margin
   fontFamily: 'serif' | 'sans'
   writingMode: WritingModePref
-  /** Tap-to-define also highlights the looked-up word (a vocab record). */
+  /** Tap-to-define also saves the looked-up word to Highlights (off: the card offers "Save word"). */
   highlightLookups: boolean
-  /** Show every unit's English in translated books (`.tsuzuri-en`); off, a word's card
-   *  still shows its unit's English. Was `showTranslations`. */
+  /** Show every unit's English (`.tsuzuri-en`); off, the card still shows it. Was `showTranslations`. */
   showEnglish: boolean
-  /** The one-time "English runs sideways in vertical text" hint was shown. */
-  sidewaysHintShown: boolean
+  sidewaysHintShown: boolean // the one-time "English runs sideways" hint was shown
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
