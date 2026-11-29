@@ -1,9 +1,9 @@
 <script lang="ts">
   import { dict, dictPhase } from '../../stores/dict.svelte'
-  import { downloadAndWarmDictionary } from '../../services/jp/dictdb'
+  import { downloadAndCacheDictionary } from '../../services/jp/dictdb'
 
   // Every dictionary download phase. compact: stacked, for the dictionary card; otherwise a
-  // settings row. ondownload replaces the default download-and-warm.
+  // settings row. ondownload replaces the default download-and-cache.
   let { compact = false, ondownload }: { compact?: boolean; ondownload?: () => void } = $props()
 
   const COPY = {
@@ -14,7 +14,7 @@
   const phase = $derived(dictPhase())
   const pct = $derived(Math.round(dict.progress * 100))
   // Failures show via dict.error.
-  const download = () => (ondownload ? ondownload() : void downloadAndWarmDictionary('en').catch(() => {}))
+  const download = () => (ondownload ? ondownload() : void downloadAndCacheDictionary('en').catch(() => {}))
 </script>
 
 <div class={compact ? 'stack' : 'settings-row'}>

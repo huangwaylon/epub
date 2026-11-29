@@ -18,7 +18,7 @@
   import { selectionIsEnglish } from '../../services/translation'
   import { extractTextAt } from '../../services/jp/extract'
   import { lookupOutcome, warmupLookup, disposeLookup, pingLookup } from '../../services/jp/lookupClient'
-  import { getDb, downloadAndWarmDictionary } from '../../services/jp/dictdb'
+  import { getDb, downloadAndCacheDictionary } from '../../services/jp/dictdb'
   import { annotations, loadAnnotations, clearAnnotations, saveAnnotation, removeAnnotation } from '../../stores/annotations.svelte'
   import { restoreAnnotations, setHighlightPainter, highlightAt, newId } from '../../stores/annotations.svelte'
   import { addHighlightRecord, removeHighlightRecord } from '../../stores/annotations.svelte'
@@ -72,7 +72,6 @@
 
   const session = new DefineSession({
     controller: () => controller,
-    englishFor: (node) => controller?.englishFor(node) ?? null,
     addHighlight,
   })
   /** When the last define opened: a mouse double-click's second press must not dismiss it. */
@@ -144,6 +143,7 @@
   }
 
   function onSelection(info: SelectionInfo) {
+    session.close() // not dismissOverlay: that would clear this new selection
     sel = info
     chromeVisible = false
   }
@@ -174,10 +174,10 @@
     session.justSaved = false
   }
 
-  // jpdict-idb reports the words series ready early in the download (~17%): a card still
-  // empty once the download and warm finish looks again.
+  // A card opened before the download has no entries: look again once it is in (the
+  // `dict.ready` effect warms the worker; the lookup waits for its build).
   function downloadDict() {
-    downloadAndWarmDictionary().then(() => void (session.open && !session.result?.entries.length && session.runLookup()), () => {})
+    downloadAndCacheDictionary().then(() => void (!destroyed && session.open && !session.result?.entries.length && session.runLookup()), () => {})
   }
 
   function toggleBookmark() {
@@ -225,10 +225,10 @@
    *  is blank) → toggle the bars; else hide them; a mouse click in the margin turns toward its half. */
   function onTap(info: TapInfo) {
     const now = Date.now()
-    if (session.open && info.pointerType === 'mouse' && now - definedAt < 500) return
-    tapAt = now
-    tapX = info.px
-    tapY = info.py
+    const mouse = info.pointerType === 'mouse'
+    if (session.open && mouse && now - definedAt < 500) return
+    // A mouse click is its own click: only touch/pen taps leave a ghost click to guard.
+    if (!mouse) [tapAt, tapX, tapY] = [now, info.px, info.py]
     if (dismissOverlay()) return
     const { doc, px, py } = info
     const hit = doc ? controller?.highlightAt(doc, info.ix, info.iy) : null
@@ -236,9 +236,9 @@
     else if (hit) session.showHighlight(hit)
     else if (inChromeToggleBand(py, viewportSize().h)) {
       chromeVisible = !chromeVisible
-      if (chromeVisible) chromeShownAt = now
+      if (chromeVisible && !mouse) chromeShownAt = now
       return
-    } else if (!chromeVisible && !doc && info.pointerType === 'mouse')
+    } else if (!chromeVisible && !doc && mouse)
       void (px < innerWidth / 2 ? controller?.goLeft() : controller?.goRight())
     chromeVisible = false
   }
@@ -318,12 +318,8 @@
 
   // Settings reach the engine through these; the controller applies its own at construction.
   $effect(() => {
-    void [appearance.resolved, settings.fontScale, settings.lineHeight, settings.fontFamily]
+    void [appearance.resolved, settings.fontScale, settings.lineHeight, settings.fontFamily, settings.marginScale]
     untrack(() => controller?.applyAppearance(settings))
-  })
-  $effect(() => {
-    void settings.marginScale
-    untrack(() => controller?.applyLayout(settings))
   })
   // A writing-mode change rebuilds the controller in place (the Display popover stays open).
   $effect(() => {
@@ -355,7 +351,7 @@
     controller?.destroy()
     hasEnglish = false
     const c = (controller = new ReaderController(host, settings, {
-      onRelocate, onLoad, onTap, onTurn, onSelection, onKey, onExternalLink, dismissOverlay,
+      onRelocate, onTap, onTurn, onSelection, onKey, onExternalLink, dismissOverlay,
       onSelectionCleared: () => (sel = null),
       onLink: () => jumpTo(),
       onEnglish: () => (hasEnglish = true),
@@ -406,12 +402,8 @@
 
   /** DEV-only hook: the content document is in a closed shadow DOM, so the harness has no
    *  other way in. Tree-shaken from production. */
-  let lastDoc: Document | null = null
-  function onLoad(doc: Document) {
-    if (import.meta.env.DEV) lastDoc = doc
-  }
   const devHook = {
-    get doc() { return lastDoc },
+    get doc(): Document | null { return controller?.view.renderer?.getContents?.()?.[0]?.doc ?? null },
     get controller() { return controller },
     get dictState() { return session.state },
     extractTextAt,
@@ -458,7 +450,6 @@
     controller = null
     disposeLookup()
     clearAnnotations()
-    lastDoc = null
     if (import.meta.env.DEV) delete (window as any).__tsuzuri
   })
 </script>

@@ -104,7 +104,8 @@ function fire(t: EventTarget, type: string, props: Record<string, unknown>) {
   t.dispatchEvent(e)
   return e
 }
-const pt = (screenX: number, timeStamp: number) => ({ isPrimary: true, pointerType: 'touch', screenX, screenY: 0, timeStamp })
+const pt = (screenX: number, timeStamp: number, extra: Record<string, unknown> = {}) =>
+  ({ isPrimary: true, pointerType: 'touch', button: 0, ctrlKey: false, screenX, screenY: 0, timeStamp, ...extra })
 
 describe('trackGestures', () => {
   function setup(crosses: boolean) {
@@ -151,6 +152,19 @@ describe('trackGestures', () => {
     fire(t, 'pointerdown', pt(500, 0))
     fire(t, 'pointerup', pt(502, 90))
     expect(turns).toEqual([])
+    expect(taps.length).toBe(1)
+  })
+  it('right-, middle- and Ctrl-clicks are not taps; a plain mouse click is', () => {
+    const { t, taps } = setup(false)
+    const mouse = (extra: Record<string, unknown>) => {
+      fire(t, 'pointerdown', pt(500, 0, { pointerType: 'mouse', ...extra }))
+      fire(t, 'pointerup', pt(500, 90, { pointerType: 'mouse', ...extra }))
+    }
+    mouse({ button: 2 })
+    mouse({ button: 1 })
+    mouse({ button: 0, ctrlKey: true })
+    expect(taps).toEqual([])
+    mouse({ button: 0 })
     expect(taps.length).toBe(1)
   })
 })

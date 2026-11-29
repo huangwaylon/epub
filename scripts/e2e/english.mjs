@@ -148,7 +148,7 @@ async function run(device, url) {
     await page.waitForFunction(() => window.__tsuzuri?.doc && window.__tsuzuri.controller, { timeout: 60_000 })
     await page.evaluate(HELPERS)
     await sleep(1500)
-    check(`${device}: hasEnglish known at the cover`, await page.evaluate(() => window.__tsuzuri.controller.hasEnglish))
+    check(`${device}: English known at the cover (three-group top bar)`, !!(await page.$('header.bar.top.three')))
     check(`${device}: top-bar English button`, !!(await page.$('button[aria-label="Hide English"]')))
     await shot('cover')
 

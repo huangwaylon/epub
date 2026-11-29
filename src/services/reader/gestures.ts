@@ -102,7 +102,8 @@ export function trackGestures(
 
   on('pointerdown', (e) => {
     if (!e.isPrimary) return void (multi = true)
-    active = true
+    // Only a plain primary press taps or swipes (not a right-, middle- or Ctrl-click).
+    active = e.button === 0 && !(e.pointerType === 'mouse' && e.ctrlKey)
     multi = moved = false
     downX = e.screenX
     downY = e.screenY

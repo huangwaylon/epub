@@ -72,6 +72,7 @@ export class ReaderController {
       atEdge: (dir) => this.#edge(dir).atEdge,
       alive: () => !this.#destroyed,
       relocates: () => this.#relocates,
+      busy: () => this.#navLoop !== null,
     })
     this.#highlights = new HighlightPainter(this.view, () => this.lastCFI)
     this.#english = new EnglishState(this.view, settings.showEnglish, () => this.#cb.onEnglish?.())
@@ -86,10 +87,6 @@ export class ReaderController {
     return this.#turner.turning
   }
 
-  get hasEnglish(): boolean {
-    return this.#english.has
-  }
-
   /** The English the card shows for `node`'s unit (`null` while show-all is on). */
   englishFor = (node: Node | null | undefined) => this.#english.englishFor(node)
 
@@ -102,7 +99,6 @@ export class ReaderController {
     this.#english.detect()
     this.#wireView()
     this.applyAppearance(this.#settings)
-    this.applyLayout(this.#settings)
     this.#attachHostGestures()
     try {
       await this.view.init({ lastLocation: lastCFI || undefined, showTextStart: true })
@@ -161,21 +157,28 @@ export class ReaderController {
       if (vertical !== this.#vertical || imageOnly !== this.#imageOnly) {
         this.#vertical = vertical
         this.#imageOnly = imageOnly
-        this.applyLayout(this.#settings, false)
+        this.#applyLayout(this.#settings, false)
       }
       // Out of the Tab order; keys typed in it are forwarded (onKey), so turns still work.
       const frame = doc.defaultView?.frameElement as HTMLElement | null
       if (frame) frame.tabIndex = -1
       this.#attachDocument(doc)
-      this.#cb.onLoad?.(doc, index)
     }, { signal })
     this.view.addEventListener('create-overlay', (e: any) => {
       const index = e.detail?.index
       this.#highlights.drawSections(index === undefined ? this.#highlights.loadedIndices() : new Set([index]))
     }, { signal })
     this.view.addEventListener('draw-annotation', (e: any) => e.detail.draw(Overlayer.highlight, { color: HIGHLIGHT_HEX }), { signal })
-    this.view.addEventListener('link', () => this.#cb.onLink?.(), { signal })
+    // While the card or the selection toolbar is open, a link tap only dismisses it.
+    // Followed through #navigate, so it waits for a turn in flight instead of being dropped.
+    this.view.addEventListener('link', (e: any) => {
+      e.preventDefault()
+      if (this.#cb.dismissOverlay?.()) return
+      this.#cb.onLink?.()
+      this.goTo(e.detail.href).catch((err) => console.warn('Could not follow link', err))
+    }, { signal })
     this.view.addEventListener('external-link', (e: any) => {
+      if (this.#cb.dismissOverlay?.()) return e.preventDefault()
       if (!this.#cb.onExternalLink) return
       e.preventDefault() // cancels foliate's window.open
       this.#cb.onExternalLink(e.detail.href_ ?? e.detail.href)
@@ -206,17 +209,19 @@ export class ReaderController {
     doc.head?.appendChild(style)
   }
 
-  /** Re-applies the injected stylesheet; a show-all change keeps the page. */
+  /** Re-applies the layout (font size, line height and margins feed it) and the injected
+   *  stylesheet; a show-all change keeps the page. */
   applyAppearance(s: ReaderSettings): void {
     this.#settings = s
     const keep = this.#english.setShowAll(s.showEnglish)
+    this.#applyLayout(s)
     this.view.renderer?.setStyles?.(appearanceCSS(s, readThemeTokens()))
     this.#english.keepPage(keep)
   }
 
   /** Writes only changed attributes; the `max-inline-size` write renders, so it goes last.
    *  The geometry depends on the screen, not the viewport: no resize handling. */
-  applyLayout(s: ReaderSettings, render = true): void {
+  #applyLayout(s: ReaderSettings, render = true): void {
     this.#settings = s
     const r = this.view.renderer
     if (!r) return
@@ -265,12 +270,14 @@ export class ReaderController {
   goTo = (target: string | number) => this.#navigate(() => this.view.goTo(target))
   goToFraction = (frac: number) => this.#navigate(() => this.view.goToFraction(Math.max(0, Math.min(1, frac))))
 
-  /** Latest target wins; a pending turn is dropped. */
+  /** Latest target wins. A pending turn is dropped and one in flight finishes first
+   *  (foliate drops a goTo while its turn holds the lock); turns meanwhile are dropped. */
   #navigate(go: () => Promise<unknown>): Promise<void> {
     this.#turner.cancel()
     this.#navTarget = go
     this.#navLoop ??= (async () => {
       try {
+        await this.#turner.idle()
         while (this.#navTarget && !this.#destroyed) {
           const target = this.#navTarget
           this.#navTarget = null
