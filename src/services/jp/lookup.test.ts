@@ -981,4 +981,101 @@ describe('golden — real tokenization and dictionary data', () => {
     for (const t of ['しょうがない', 'たまらない', 'どうしようもない']) expect((await top(t)).grammar, t).toBe(false)
     for (const t of ['かもしれない', 'ようになる']) expect((await top(t)).grammar, t).toBe(true)
   })
+
+  it.each([
+    ['何を見たの', 3, 'た', 'た'], // not たの (uncommon exp)
+    ['仕事をしている', 2, 'を', 'を'], // not をして
+    ['読んだのだ', 2, 'だ', 'だ'], // not だの: the copula/auxiliary だ is no particle
+    ['そうなのか', 2, 'な', 'な'], // not なの (uncommon exp)
+    ['そうなのか', 3, 'のか', 'のか'], // a grammatical word from a particle token still stretches
+  ])('one-kana functional stretch: %s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, head])
+  })
+
+  it('respectful お〜になる only after お/ご (ためになった is ためになる, not 溜める)', async () => {
+    expect((await look('勉強がためになった', 3)).heads[0]).toBe('ためになる')
+    expect((await look('はめになった', 0)).heads[0]).toBe('羽目になる')
+    const yasumi = await look('休みになった', 0)
+    expect(yasumi.entries.some((e) => e.headword === '休む' && e.reasons?.includes('respectful'))).toBe(false)
+    const yomi = await look('お読みになった', 1)
+    expect([yomi.heads[0], yomi.reasons]).toEqual(['読む', ['respectful', 'past']])
+  })
+
+  it.each([
+    ['外にでた', 2, '出る'], // not the colloquial auxiliary でる
+    ['お茶をいれた', 3, '入れる'], // not the potential of いる
+    ['学校へいった', 3, '行く'], // i1 ties 言う: context would decide, and kuromoji's lean dict has no base forms
+  ])('kana conjugation ranks by the reading’s priority: %s @%i → %s', async (text, at, head) => {
+    expect((await look(text, at)).heads[0]).toBe(head)
+  })
+
+  it('いった: 要る (best tag nf27) trails 言う and 行く (i1)', async () => {
+    const heads = (await look('学校へいった', 3)).heads
+    expect(heads.slice(0, 2)).toEqual(expect.arrayContaining(['言う', '行く']))
+  })
+
+  it.each([
+    ['映画をみた', 3, 'みた', '見る'],
+    ['テレビをみた', 4, 'みた', '見る'],
+    ['夢をみていた', 2, 'みていた', '見る'],
+    ['ご飯をにた', 3, 'にた', '煮る'],
+  ])('a one-kana ichidan stem conjugates past its token: %s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, head])
+  })
+
+  it.each([
+    ['おばあちゃんが来た', 0, 'おばあちゃん', 'おばあちゃん'], // お婆ちゃん, usually kana
+    ['おとうとが', 0, 'おとうと', '弟'],
+    ['きょうだいがいる', 1, 'きょうだい', '兄弟'],
+    ['ぼくはひとりぼっちだった', 5, 'ひとりぼっち', '一人ぼっち'], // 独りぼっち's record
+    ['まっくらだった', 0, 'まっくら', '真っ暗'],
+    ['けっきょく自分の', 0, 'けっきょく', '結局'],
+    ['けっきょく自分の', 4, 'けっきょく', '結局'],
+  ])('a kana spelling of a kanji word crosses kuromoji splits: %s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, head])
+  })
+
+  it.each([
+    ['けっきょくわたしがとった', [0, 1, 2, 3, 4], 'けっきょく', '結局'],
+    ['けっきょくわたしがとった', [5, 6, 7], 'わたし', '私'],
+  ])('a token starting with a small kana is garbage: %s', async (text, taps, span, head) => {
+    for (const at of taps as number[]) {
+      const r = await look(text, at)
+      expect([r.span, r.heads[0]], `@${at}`).toEqual([span, head])
+    }
+  })
+
+  it.each([
+    ['彼は三十歳になった', 4, '歳', 'さい'],
+    ['十五歳', 2, '歳', 'さい'],
+    ['二百歳', 2, '歳', 'さい'], // not 百歳 read ももとせ
+    ['三十人', 2, '人', 'にん'], // the suffix じん attaches too; jpdict lists it first
+  ])('a number is never cut in half; its counter attaches: %s @%i → %s【%s】', async (text, at, span, reading) => {
+    const r = await look(text, at)
+    expect(r.span).toBe(span)
+    expect(r.readings.slice(0, 2)).toContain(reading)
+  })
+
+  it.each([
+    ['片想いでいいんだ', 4, 'いい', 'いい'], // not 委員 (いい|ん)
+    ['関わりを持たないように', 7, 'ない', 'ない'], // not 内容 (ない|よう): a grammatical token
+    ['唐突にそう言った', 2, 'に', 'に'], // not 煮る "-sou": a particle is a verb stem only before た/て
+    ['狙っていそうにない', 6, 'に', 'に'], // not 似る negative
+    ['来てみたかった', 3, 'たかった', 'たい'], // the attached auxiliary, not 集る
+    ['読んでた', 2, 'でた', 'でる'], // the attached auxiliary ている, not 出る
+    ['はいどうもー', 2, 'どうも', 'どうも'], // a trailing ー is no fragment
+    ['インテリアがやさしげで', 8, 'やさしげ', '優しげ'], // greedy stays leftmost outside a fragment
+  ])('guards: %s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, head])
+  })
+
+  it('ruby without small kana (ちよう, ちよつと) still picks the reading', async () => {
+    expect((await look('町の', 0, [{ start: 0, end: 1, rt: 'ちよう' }])).readings[0]).toBe('ちょう')
+    const r = await look('一寸待って', 0, [{ start: 0, end: 2, rt: 'ちよつと' }])
+    expect(r.readings[0]).toBe('ちょっと')
+  })
 })

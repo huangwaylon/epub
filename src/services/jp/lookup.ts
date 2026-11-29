@@ -112,6 +112,9 @@ function candidateMatches(word: any, cand: CandidateWord): boolean {
   )
 }
 
+/** 問う/請う (v5u-s) conjugate 問うた, never 問った (とった is 取る). */
+const isUSpecial = (w: any) => (w.s ?? []).every((s: any) => s.pos?.includes('v5u-s'))
+
 /** The first chain's labels; a trailing masu stem (言われ: passive) is dropped. */
 function reasonsToLabels(chains: Reason[][]): string[] {
   const chain = chains[0] ?? []
@@ -141,6 +144,14 @@ function hasPriority(w: any): boolean {
   return (hit ? [hit] : forms).some((f) => Array.isArray(f.p) && f.p.length > 0)
 }
 
+/** The matched form's best priority tag, on 10ten's weights (行く i1 > 要る nf27). Only the best:
+ *  summing the rest would rank 暮れる (i1 n1 nf12) over the usually-kana くれる (i1). */
+const PRIORITY: Record<string, number> = { i1: 50, i2: 20, n1: 40, n2: 20, s1: 32, s2: 20, g1: 30, g2: 15 }
+function priorityScore(w: any): number {
+  const hit = [...(w.k ?? []), ...(w.r ?? [])].find((f: any) => f.matchRange)
+  return Math.max(0, ...((hit?.p ?? []) as string[]).map((p) => PRIORITY[p] ?? (/^nf\d\d$/.test(p) ? 48 - +p.slice(2) / 2 : 0)))
+}
+
 const RARE_KANJI = ['rK', 'sK', 'iK', 'oK']
 const hasInfo = (form: any, codes: string[]) => (form?.i ?? []).some((i: string) => codes.includes(i))
 
@@ -156,6 +167,7 @@ const FUNCTIONAL = [...GRAMMATICAL, 'exp', 'adj-pn']
 function isFunctional(senses: any[]): boolean {
   return senses.length > 0 && senses.every((s) => s.pos?.length && s.pos.every((p: string) => FUNCTIONAL.includes(p)))
 }
+const isParticle = (senses: any[]) => senses.every((s) => s.pos?.includes('prt'))
 const matchedSenses = (w: any): any[] => (w.s ?? []).filter((s: any) => s.match !== false)
 
 /** Shouldn't lead or stretch a match: untagged (grammar excepted), a rare spelling, or archaic. */
@@ -253,11 +265,27 @@ interface TokenBounds {
   ends: Set<number>
 }
 
-/** `glued`: kana after any word character, or kanji/katakana after kanji/katakana. */
+/** `glued`: kana after any word character, or kanji/katakana after kanji/katakana; `prev`: the
+ *  character before the window; `afterParticle`: the token before is a particle. */
 interface MatchContext {
   glued: boolean
+  prev: string
+  afterParticle: boolean
   ruby: RubySpan[]
 }
+
+/** A one-kana tapped token, or the last token a stretch covers, that is a particle or copula /
+ *  auxiliary form (こと|に, から|だ, ほう|が). Kuromoji's POS isn't kept, so the kana stand in. */
+const PARTICLE = /^(?:[はがをにへもでとのやかよねなぞさわだたん]|から|まで|より|だけ|しか|など|ので|のに|けど|です|だっ|でし)$/
+/** Small kana never start a word: a token beginning with one is a kuromoji unknown-word
+ *  fragment (けっき|ょくわたし…). っ starts real particles (って, っけ); ー after kana is a long
+ *  vowel (どうも|ー). */
+const FRAGMENT_START = /^[ぁぃぅぇぉゃゅょゎゕゖ]/
+const NUMERAL = /[〇一二三四五六七八九十百千万億]/
+const SMALL_KANA = 'ぁぃぅぇぉっゃゅょゎゕゖ'
+/** Old-style ruby has no small kana (ちよつと for ちょっと). */
+const foldSmallKana = (s: string) => s.replace(/[ぁぃぅぇぉっゃゅょゎゕゖ]/g, (c) => 'あいうえおつやゆよわかけ'[SMALL_KANA.indexOf(c)])
+const readingKey = (s: string) => foldSmallKana(kanaToHiragana(s))
 
 /**
  * Longest match at the start of `window` (normalize → deinflect → JMdict; reads fired up front).
@@ -283,11 +311,17 @@ async function matchAt(
     if (KANA_SWITCH.test(pastToken ? window.slice(token.len - 1, len) : window.slice(0, len))) continue
     const [normalized] = toNormalized(window.slice(0, len))
     if (!normalized) continue
-    const candidates = candidatesFor(normalized)
+    // 〜になる is respectful only as お/ご〜になる (お読みになる; ためになった is ためになる).
+    const honorific = /^[おご御]$/.test(ctx.prev) || !/にな/.test(normalized)
+    const candidates = candidatesFor(normalized).filter(
+      (c) => honorific || !c.reasonChains.length || !c.reasonChains.every((ch) => ch.includes(Reason.Respectful)),
+    )
     perLen.push({ len, candidates })
     for (const cand of candidates) void queryWords(cand.word)
   }
 
+  // The tapped token's own entries (kana only: they gate stretching it into kana).
+  const tokenWords = token && /^[ぁ-ゟ]+$/.test(window.slice(0, token.len)) ? await queryWords(window.slice(0, token.len)) : []
   let held: LookupResult | null = null
   /** The longest conjugation past the token that didn't stretch: it wins when nothing covers
    *  the token itself (まとわりつい|て|い|た, not 的 for まと). */
@@ -297,13 +331,31 @@ async function matchAt(
     const surface = window.slice(0, len)
     const kanaExtension = !!token && /^[ぁ-ゟー]*$/.test(surface.slice(token.len))
     const kanaRun = token?.len === 1 && kanaExtension && /^[ぁ-ゟ]/.test(surface)
-    const ruby = ctx.ruby.filter((r) => r.start >= 0 && r.end <= len).map((r) => kanaToHiragana(r.rt))
+    const particleToken = kanaRun && tokenWords.some((w) => hasPos(matchedSenses(w), ['prt']))
+    const lastEnd = pastToken ? Math.max(token.len, ...[...token.ends].filter((e) => e < len)) : 0
+    const span: SpanFacts = {
+      kanaRun,
+      kanaExtension,
+      // From a one-kana token: a particle (の|か, not だ|の), or the お/ご prefix.
+      particleToken,
+      prefix: kanaRun && /^[おご]$/.test(surface[0]),
+      // A particle as a verb stem only before た/て (に|た → 煮る, not に|ない or に|そう).
+      stemTail: kanaRun && (!particleToken || /^[たて]/.test(surface.slice(1))),
+      // All hiragana, from a non-grammatical token to one that isn't a particle/copula (きょう|だい;
+      // not こと|に, ない|せい).
+      kanaSpelling:
+        pastToken &&
+        /^[ぁ-ゟ]+$/.test(surface) &&
+        !PARTICLE.test(surface.slice(lastEnd)) &&
+        !tokenWords.some((w) => hasPos(matchedSenses(w), GRAMMATICAL)),
+    }
+    const ruby = ctx.ruby.filter((r) => r.start >= 0 && r.end <= len).map((r) => readingKey(r.rt))
     let ranked: Ranked[] = []
     const seen = new Set<number>()
     for (const cand of candidates) {
       const deinflected = cand.reasonChains.length > 0
       for (const w of await queryWords(cand.word)) {
-        if (!candidateMatches(w, cand)) continue
+        if (!candidateMatches(w, cand) || (deinflected && surface.includes('っ') && isUSpecial(w))) continue
         if (typeof w.id === 'number') {
           if (seen.has(w.id)) continue // the least-inflected candidate wins
           seen.add(w.id)
@@ -311,18 +363,22 @@ async function matchAt(
         const stem = deinflected ? conjugatedStem(cand.type) : undefined
         const rubyRec = ruby.length
           ? (w.r ?? []).find(
-              (r: any) => r.match !== false && ruby.every((rt) => kanaToHiragana(r.ent).includes(rt) || !!stem?.test(rt)),
+              (r: any) => r.match !== false && ruby.every((rt) => readingKey(r.ent).includes(rt) || !!stem?.test(rt)),
             )
           : undefined
         const entry = toEntry(w, reasonsToLabels(cand.reasonChains), rubyRec)
         const kHit = (w.k ?? []).find((k: any) => k.matchRange)
-        // As written: the main spelling (書 as しょ), or kana exactly so (た, not 他 or セル).
-        const primary = kHit ? kHit === w.k[0] : deinflected ? entry.kanaOnly : entry.headword === surface
+        // As written: the main spelling (書 as しょ), or kana exactly so (た, not 他 or セル). A kana
+        // conjugation ranks by its reading's priority instead (でた → 出る, not the colloquial でる).
+        const kanaConjugation = !kHit && deinflected
+        const primary = kHit ? kHit === w.k[0] : kanaConjugation || entry.headword === surface
         const senses = matchedSenses(w)
         // A dialect parse is a rare reading (うっとり, not 打つ's Kansai continuous).
         const common = !isRare(w) && !isDialect(cand)
-        // Attaches to the word before: grammar (ます), or a suffix as written (さん; not 法 for ほう).
-        const attach = ctx.glued && (hasPos(senses, GRAMMATICAL) || (hasPos(senses, ['suf', 'n-suf']) && (!!kHit || entry.kanaOnly)))
+        // Attaches to the word before: grammar (ます), a suffix as written (さん; not 法 for ほう), or
+        // a counter to a numeral (三十|歳 read さい).
+        const affix = NUMERAL.test(ctx.prev) ? ['suf', 'n-suf', 'ctr'] : ['suf', 'n-suf']
+        const attach = ctx.glued && (hasPos(senses, GRAMMATICAL) || (hasPos(senses, affix) && (!!kHit || entry.kanaOnly)))
         ranked.push({
           entry,
           readsAsRuby: !!rubyRec,
@@ -333,19 +389,23 @@ async function matchAt(
           preferred: deinflected === pastToken,
           primary,
           steps: cand.reasonChains[0]?.length ?? 0,
+          // Grammar attached to a word (見|たかっ|た → たい, 読ん|で|た → でる) leads; after a particle
+          // (外に|で|た → 出る) it doesn't. On a tie usually kana wins (くれて → くれる, not 暮れる).
+          score: kanaConjugation ? (attach && !ctx.afterParticle ? 100 : 0) + priorityScore(w) + (entry.kanaOnly ? 0.1 : 0) : 0,
           stretches:
-            !(pastToken && greetingTail(surface.slice(token.len), senses)) &&
-            canStretch(
-              entry,
-              senses,
-              cand,
-              common,
-              !!kHit || entry.headword === surface,
-              kanaRun,
-              kanaExtension,
-              !w.k?.length || senses.every((s: any) => s.misc?.includes('uk')),
-              !!kHit,
-            ),
+            !pastToken ||
+            (!greetingTail(surface.slice(token.len), senses) &&
+              canStretch(
+                entry,
+                senses,
+                cand,
+                common,
+                hasPriority(w),
+                !!kHit || entry.headword === surface,
+                !w.k?.length || senses.every((s: any) => s.misc?.includes('uk')),
+                !!kHit,
+                span,
+              )),
         })
       }
     }
@@ -373,37 +433,56 @@ async function matchAt(
   return held ?? overrun
 }
 
+interface SpanFacts {
+  /** The tapped token is one hiragana and the rest of the span is hiragana. */
+  kanaRun: boolean
+  kanaExtension: boolean
+  particleToken: boolean
+  /** The tapped token is お/ご. */
+  prefix: boolean
+  stemTail: boolean
+  kanaSpelling: boolean
+}
+
 /**
  * Whether an entry may carry the match past the tapped token: a conjugation of a common word or
  * an auxiliary (書か|れ|て); a word as written into kanji/katakana (半|世紀), or into kana if
  * common, on a kanji spelling not usually kana (眉をひそめる; not 彼の), or a kana functional word
- * (よう|な; not その|こと). From a one-hiragana token: only kana verbs or 来る (し|た, not と|じん),
- * and functional words (の|か, not て|き).
+ * (よう|な; not その|こと); a priority-tagged reading spelled in kana up to a non-particle token
+ * (きょう|だい → 兄弟; not から|だ → 体). From a one-hiragana token: only kana verbs, 来る or a
+ * common ichidan verb on that one-kana stem (し|た, み|た → 見る; not と|じん), common functional
+ * words from a particle (の|か; not て|き, だ|の, た|の), and お/ご + a tagged reading (お|とうと).
  */
 function canStretch(
   entry: DictEntry,
   senses: any[],
   cand: CandidateWord,
   common: boolean,
+  tagged: boolean,
   asWritten: boolean,
-  kanaRun: boolean,
-  kanaExtension: boolean,
   kanaWord: boolean,
   kanjiHit: boolean,
+  { kanaRun, kanaExtension, particleToken, prefix, stemTail, kanaSpelling }: SpanFacts,
 ): boolean {
   if (cand.reasonChains.length) {
     if (kanaRun) {
       if (cand.reasonChains.every((c) => c.length === 1 && c[0] === Reason.MasuStem)) return false
-      if (!kanaWord && !senses.some((s) => s.pos?.includes('vk'))) return false
+      const oneKanaStem = stemTail && tagged && !!(cand.type & WordType.IchidanVerb) && cand.word.length === 2
+      if (!kanaWord && !oneKanaStem && !senses.some((s) => s.pos?.includes('vk'))) return false
     }
     // ない|と is the auxiliary and a particle, not 泣いとる's Kansai stem.
     if (isDialect(cand)) return false
     if (common || senses.some((s) => s.pos?.includes('aux-v'))) return true
-    // Uncommon, but as written in kanji: 纏わり|付いていた, 眉|を|顰めた.
-    return kanjiHit && (!kanaExtension || !kanaWord)
+    // Uncommon, but as written in kanji (纏わり|付いていた, 眉|を|顰めた) or a set phrase usually
+    // in kana (ため|に|なっ|た → ためになる).
+    return kanjiHit ? !kanaExtension || !kanaWord : hasPos(senses, ['exp'])
   }
-  if (!asWritten) return false
-  if (kanaRun) return isFunctional(senses)
+  if (kanaRun)
+    return (
+      (asWritten && common && isFunctional(senses) && (particleToken || !isParticle(senses))) ||
+      (prefix && kanaSpelling && tagged && !hasPos(senses, ['exp']))
+    )
+  if (!asWritten) return kanaSpelling && tagged && !hasPos(senses, ['exp'])
   if (!kanaExtension || common) return true
   return kanjiHit ? !kanaWord : isFunctional(senses) && !senses.every((s) => s.pos.every((p: string) => p === 'exp'))
 }
@@ -438,27 +517,37 @@ interface Ranked {
   primary: boolean
   /** Deinflection steps (主張|できなくて: できる, not the potential of する). */
   steps: number
+  /** A kana conjugation's reading `priorityScore` (いった → 言う, 行く before 要る), else 0. */
+  score: number
+  /** Past the token: may carry the match there (した → する before 下). */
   stretches: boolean
 }
 
-/** Fits, common, an exact kanji entry, the preferred kind (surface within the token, deinflected
- *  past it: 勉強|し|た → する), main spelling, fewest steps, attaches; stable, so ties keep
- *  jpdict's order. */
+/** Fits, common, an exact kanji entry, stretches past the token (お|かん: 悪寒, not 置く), the
+ *  preferred kind (surface within the token, deinflected past it: 勉強|し|た → する), main spelling, fewest steps, priority score, attaches;
+ *  stable, so ties keep jpdict's order. */
 function sortRanked(ranked: Ranked[]): Ranked[] {
   return ranked.sort(
     (a, b) =>
       +b.fits - +a.fits ||
       +b.common - +a.common ||
       +b.exact - +a.exact ||
+      +b.stretches - +a.stretches ||
       +b.preferred - +a.preferred ||
       +b.primary - +a.primary ||
       a.steps - b.steps ||
+      b.score - a.score ||
       +b.attach - +a.attach,
   )
 }
 
-function toResult(len: number, ranked: { entry: DictEntry }[]): LookupResult {
-  return { matchStart: 0, matchLength: len, entries: ranked.slice(0, MAX_ENTRIES).map((r) => r.entry) }
+/** Results whose first entry is common: the greedy fallback prefers them. */
+const commonResults = new WeakSet<LookupResult>()
+
+function toResult(len: number, ranked: Ranked[]): LookupResult {
+  const result = { matchStart: 0, matchLength: len, entries: ranked.slice(0, MAX_ENTRIES).map((r) => r.entry) }
+  if (ranked[0]?.common) commonResults.add(result)
+  return result
 }
 
 /** After a failed build (offline): taps stop waiting but retry it in the background. */
@@ -526,26 +615,43 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
 
   await settleSegmenter()
   const ready = segmenterReady()
-  const token = ready ? tokenSpanAt(text, tapOffset) : null
+  let token = ready ? tokenSpanAt(text, tapOffset) : null
+  const kana = (t: string) => /^[ぁ-ゟ]+$/.test(t)
+  // A hiragana token that is or precedes an unknown-word fragment (けっき|ょくわたしがとった) is noise.
+  const fragment =
+    !!token &&
+    kana(text.slice(token.start, token.end)) &&
+    (FRAGMENT_START.test(text[token.start]) || FRAGMENT_START.test(text[token.end] ?? ''))
+  if (fragment) token = null
 
   const queryWords = makeQueryCache()
-  const probe = (s: number, minLen: number, bounds?: TokenBounds) => {
+  const probe = (s: number, minLen: number, bounds?: TokenBounds, prevToken = '') => {
     const glued = s > 0 && (!HIRAGANA.test(text[s - 1]) || HIRAGANA.test(text[s]))
     const rebased = ruby.map((r) => ({ ...r, start: r.start - s, end: r.end - s }))
-    return matchAt(text.slice(s), queryWords, minLen, { glued, ruby: rebased }, bounds).then(
+    const ctx = { glued, prev: text[s - 1] ?? '', afterParticle: PARTICLE.test(prevToken), ruby: rebased }
+    return matchAt(text.slice(s), queryWords, minLen, ctx, bounds).then(
       (res) => res && Object.assign(res, { matchStart: s }),
       () => null,
     )
   }
+  // No compound starts right after a kanji numeral (三|十|歳 is 歳, not 十歳).
+  const afterNumeral = (s: number) => s > 0 && NUMERAL.test(text[s - 1]) && /\p{sc=Han}/u.test(text[s])
 
-  const kanaToken = !!token && /^[ぁ-ゟ]+$/.test(text.slice(token.start, token.end))
+  const kanaToken = !!token && kana(text.slice(token.start, token.end))
   if (token) {
-    const probes = [probe(token.start, tapOffset - token.start + 1, { len: token.end - token.start, ends: token.ends })]
+    const { start, end } = token
+    const ends = new Set([...token.ends].filter((e) => !FRAGMENT_START.test(text[start + e] ?? '')))
+    const probes = [probe(start, tapOffset - start + 1, { len: end - start, ends }, text.slice(token.before[0] ?? start, start))]
+    // Back through kanji/katakana; from a hiragana non-particle token also through hiragana up
+    // to a particle (ひとり|ぼっ|ち).
+    const throughKana = kanaToken && !PARTICLE.test(text.slice(start, end))
     for (const [i, s] of token.before.entries()) {
-      if (token.end - s > MAX_WINDOW || HIRAGANA.test(text.slice(s, token.start))) break
-      const len = token.end - s
-      const ends = new Set([len, ...[...token.ends].map((e) => e + token.start - s)])
-      probes.push(probe(s, len, { len: (token.before[i - 1] ?? token.start) - s, ends }))
+      const next = token.before[i - 1] ?? start
+      const between = text.slice(s, start)
+      if (end - s > MAX_WINDOW || (HIRAGANA.test(between) && !(throughKana && kana(between) && !PARTICLE.test(text.slice(s, next))))) break
+      if (afterNumeral(s)) continue
+      const len = end - s
+      probes.push(probe(s, len, { len: next - s, ends: new Set([len, ...[...ends].map((e) => e + start - s)]) }))
     }
     let best: LookupResult | null = null
     for (let i = probes.length - 1; i >= 0; i--) {
@@ -562,12 +668,16 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
   // token start or the tapped glyph.
   const probes: Promise<LookupResult | null>[] = []
   for (let s = Math.max(0, tapOffset - MAX_WINDOW + 1); s <= tapOffset; s++)
-    if (!kanaToken || s <= token!.start || s === tapOffset) probes.push(probe(s, tapOffset - s + 1))
+    if (s === tapOffset || ((!kanaToken || s <= token!.start) && !afterNumeral(s))) probes.push(probe(s, tapOffset - s + 1))
+  // The leftmost match; amid a fragment, the leftmost leading with a common entry (…わたし: 私, not
+  // 曲窪 for きょくわ).
+  let first: LookupResult | null = null
   for (const p of probes) {
     const res = await p
-    if (res) return { result: res, ready }
+    if (res && (!fragment || commonResults.has(res))) return { result: res, ready }
+    first ??= res
   }
-  return { result: null, ready }
+  return { result: first, ready }
 }
 
 const isNoun = (e: DictEntry) => e.senses.some((x) => x.matched !== false && x.pos.some((p) => p === 'noun' || p === 'pronoun'))
