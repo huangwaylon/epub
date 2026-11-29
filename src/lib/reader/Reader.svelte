@@ -121,7 +121,7 @@
     if (settings.writingMode !== 'auto' || !controller?.vertical) return
     updateSettings({ sidewaysHintShown: true })
     const run = () => updateSettings({ writingMode: 'horizontal' }) // the writing-mode effect rebuilds
-    showToast({ message: 'English runs sideways in vertical text.', action: { label: 'Use horizontal', run } })
+    showToast({ message: 'English runs sideways.', action: { label: 'Use horizontal', run } })
   }
 
   // ── Highlights: the one create/remove pair ──

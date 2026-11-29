@@ -40,7 +40,7 @@ Base tokens on `:root`:
 | Elevation | `--shadow-1` (raised), `--shadow-2` (floating; deeper in dark), `--shadow-3` (sheets, popup) |
 | Glass | `--glass-mix` (72%, dark 68%), `--glass-bg`, `--glass-filter` (blur 24px saturate 1.6), `--glass-shadow` (= `--glass-edge` + `--shadow-2`) |
 | Layout | `--bar-h` 52px (reader bars ≥768px), `--toast-lift` (toast bottom offset; raised while the reader's bottom bar shows), `--lh-tight` 1.3 · `--lh-normal` 1.45 |
-| Highlight | `--highlight` (= `HIGHLIGHT_HEX`, swatches); per theme `--overlayer-highlight-opacity`/`-blend-mode` (light/sepia .4 multiply, dark .22 normal; read by foliate's overlayer) and `--unit-mark` (the card's translated-unit underline, ≥3:1 on paper and on the yellow) |
+| Highlight | `--highlight` (= `HIGHLIGHT_HEX`, swatches); per theme `--overlayer-highlight-opacity`/`-blend-mode` (light/sepia .4 multiply, dark .22 normal; read by foliate's overlayer) |
 | Motion | `--dur-instant` 90ms · `--dur-fast` 140 · `--dur-base` 220 · `--dur-slow` 320; `--ease-out`, `--ease-spring`; `--press-scale` .97. Zeroed (press-scale 1) under `prefers-reduced-motion`. JS mirror: `DUR`. |
 | Safe area | `--safe-top/-bottom/-left/-right` = `env(safe-area-inset-*, 0px)` (needs `viewport-fit=cover`) |
 
@@ -50,8 +50,9 @@ default): `--paper`, `--paper-raised`, `--ink`, `--ink-soft`, `--ink-faint` (≥
 near-black: white on its accent is 2.7:1), `--control-track`, `--control-active`, `--danger`,
 `--scrim`, `--glass-edge`, plus `color-scheme`.
 
-**Highlights are one colour** (`HIGHLIGHT_HEX`); the card's open Translation underlines its unit
-(`::highlight(tz-unit)`, `--unit-mark`), never mistaken for `::selection` or a highlight.
+**Highlights are one colour** (`HIGHLIGHT_HEX`); the card's open Translation washes its unit in
+14% accent (`::highlight(tz-unit)`; highlight `text-decoration` doesn't paint in Chromium's
+vertical columns); the looked-up word itself gets a neutral ink wash (`tsz-lookup`).
 
 **Materials**, never mixed: **glass** (`.glass`) on the reader's two bars **only** (they hide
 on every turn; `backdrop-filter` re-samples each frame); **opaque paper** (`--paper-raised` +

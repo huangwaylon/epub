@@ -228,6 +228,11 @@
     padding: var(--sp-3) var(--sp-4);
     outline: none;
   }
+  /* Content scrolled into the bottom padding fades, so overflow reads as scrollable. */
+  .body,
+  .tr-text {
+    mask-image: linear-gradient(#000 calc(100% - var(--sp-3)), transparent);
+  }
   .vh {
     position: absolute;
     width: 1px;
@@ -338,6 +343,9 @@
     font-style: italic;
     color: var(--ink-faint);
     margin-inline-end: var(--sp-2);
+  }
+  .gloss {
+    display: block; /* under its labels: every sense's gloss starts at the same x */
   }
   .none {
     display: flex;

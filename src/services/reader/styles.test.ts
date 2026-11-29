@@ -12,7 +12,6 @@ const TOKENS: ThemeTokens = {
   fontSerif: 'JpSerif',
   fontUi: 'UiSans',
   fontLatinSerif: 'LatinSerif',
-  unitMark: '#36c',
   theme: 'light',
 }
 const css = (s: Partial<ReaderSettings> = {}, t: Partial<ThemeTokens> = {}) =>
@@ -67,11 +66,8 @@ describe('appearanceCSS', () => {
     expect(css({ writingMode: 'vertical' })).toMatch(/html\[data-tsz-imageonly\][^{]*\{ writing-mode: horizontal-tb !important/)
   })
 
-  it('marks the translated unit with an underline in --unit-mark (no wash)', () => {
-    const rule = css().match(/::highlight\(tz-unit\) \{[^}]*\}/)?.[0] ?? ''
-    expect(rule).toContain('text-decoration: underline 2px #36c')
-    expect(rule).not.toContain('background')
-    expect(css({}, { unitMark: '' })).toContain('underline 2px #c33')
+  it('marks the translated unit with a background wash (text-decoration fails in vertical columns)', () => {
+    expect(css()).toMatch(/::highlight\(tz-unit\) \{ background-color: color-mix\(in srgb, #c33 14%/)
   })
 })
 

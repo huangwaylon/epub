@@ -39,6 +39,7 @@ export class DefineSession {
   doc: Document | null = null // a fresh tap's live DOM (not reactive; released on close)
   positions: CharPosition[] = []
   #english: Element | null = null
+  #tinted: Document | null = null // where the looked-up word's tsz-lookup tint is
   #expanded: WeakRef<Element> | null = null // the unit whose Translation was left open: its next card opens expanded
   #deps: DefineDeps
 
@@ -99,6 +100,7 @@ export class DefineSession {
 
   #show(o: Partial<Pick<DefineSession, 'text' | 'tapOffset' | 'cfi' | 'word' | 'ruby' | 'doc' | 'positions'>>, anchor: AnchorRect, node?: Node) {
     const vertical = this.#deps.controller()?.vertical ?? false
+    this.#untint()
     const reset = { text: '', tapOffset: 0, ruby: [], cfi: '', word: '', headword: '', justSaved: false, doc: null, positions: [] }
     Object.assign(this, reset, o, { key: this.key + 1, open: true, anchor, vertical })
     this.#english = this.#deps.englishFor(node)
@@ -136,6 +138,8 @@ export class DefineSession {
     const ch = (i: number) => (pos[i] ? pos[i].node.data.charAt(pos[i].offset) : '')
     const word = pos.slice(start, end).map((_, i) => ch(start + i)).join('')
     this.anchor = wordAnchor(rectsInTop(doc, range), this.anchor, this.vertical) ?? this.anchor
+    controller.markLookup(doc, range)
+    this.#tinted = doc
     this.cfi = cfi
     this.word = word
     // Headings and contents/links are labels, not reading.
@@ -163,7 +167,13 @@ export class DefineSession {
     void this.runLookup()
   }
 
+  #untint() {
+    if (this.#tinted) this.#deps.controller()?.markLookup(this.#tinted, null)
+    this.#tinted = null
+  }
+
   close(): void {
+    this.#untint()
     Object.assign(this, { open: false, anchor: null, focus: false, doc: null, positions: [] })
     this.#english = null
   }

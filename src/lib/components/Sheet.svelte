@@ -214,7 +214,7 @@
       transform: none;
       transform-origin: top right;
       width: 360px;
-      max-height: min(calc(var(--app-height, 100dvh) - var(--pop-top, 96px) - var(--safe-bottom) - 16px), 760px);
+      max-height: min(calc(var(--app-height, 100dvh) - var(--pop-top, 96px) - var(--safe-bottom) - var(--bar-h) - 24px), 760px);
       border-radius: var(--r-xl);
       padding: 0 var(--sp-5) var(--sp-3);
     }

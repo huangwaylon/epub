@@ -60,7 +60,7 @@
   }
   /* Above the reader's floating bottom bar while it shows and no sheet covers it. */
   :global(html:has(.bar.bottom):not(:has(.sheet))) {
-    --toast-lift: 92px;
+    --toast-lift: calc(var(--bar-h) + var(--sp-6)); /* just above the bar (≤12px off the bottom, ≤52px tall) */
   }
   :global(html:has(.scrubber.active)) .toast {
     opacity: 0; /* clear of the scrubber's drag bubble */

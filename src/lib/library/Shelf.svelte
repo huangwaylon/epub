@@ -343,6 +343,7 @@
   }
   .card-wrap {
     position: relative;
+    align-self: start; /* hug its own card, so `.more` stays by its text in an uneven row */
   }
   /* Title row's end, off the artwork. Always on touch (44pt); fine pointer: hover/focus. */
   .more {
@@ -370,7 +371,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-inline-end: var(--sp-6);
+    padding-inline-end: var(--sp-8); /* clear of `.more`'s 44pt box */
   }
   .title {
     font-family: var(--font-serif);

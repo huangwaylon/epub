@@ -17,8 +17,6 @@ export interface ThemeTokens {
   fontSerif: string
   fontUi: string
   fontLatinSerif: string
-  /** Underline of the unit whose English the card shows (`--unit-mark`). */
-  unitMark: string
   /** The resolved palette (`<html data-theme>`), '' if unset. */
   theme: string
 }
@@ -38,7 +36,6 @@ export function readThemeTokens(): ThemeTokens {
     fontSerif: tok('--font-serif'),
     fontUi: tok('--font-ui'),
     fontLatinSerif: tok('--font-latin-serif'),
-    unitMark: tok('--unit-mark'),
     theme: root.dataset.theme ?? '',
   }
 }
@@ -110,9 +107,9 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
     [align="right"] { text-align: right; }
     a:any-link { color: ${t.accent}; }
     ::selection { background: ${t.accentSoft}; }
-    /* The unit whose English the card shows: an underline, never a wash that could read
-       as the selection or a saved (yellow) highlight. */
-    ::highlight(${UNIT_HIGHLIGHT}) { text-decoration: underline 2px ${t.unitMark || t.accent}; text-underline-offset: .25em; }
+    /* The unit whose English the card shows: a faint accent wash (highlight text-decoration
+       doesn't paint in Chromium's vertical multi-column content). */
+    ::highlight(${UNIT_HIGHLIGHT}) { background-color: color-mix(in srgb, ${t.accent} 14%, transparent); }
     /* A neutral wash, so a looked-up word never reads as a saved (yellow) highlight. */
     ::highlight(tsz-lookup) { background-color: color-mix(in srgb, ${t.ink} 22%, transparent); }
     rt { font-size: .5em; line-height: 1; -webkit-user-select: none; user-select: none; }

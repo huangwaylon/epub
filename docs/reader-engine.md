@@ -157,7 +157,8 @@ Bundled books carry English after each unit ([translation.md](translation.md)).
 - **Highlights across units** draw only text-node rects outside `.tsuzuri-en` (patch 11), and
   `hitTest` uses the same rects, so a tap on English is blank.
 - **The card's unit mark:** while the Translation is open the unit's Japanese gets the CSS
-  Custom Highlight `tz-unit`, drawn as a `--unit-mark` underline (no wash).
+  Custom Highlight `tz-unit`, drawn as a 14% accent wash
+  (a highlight underline doesn't paint in Chromium's vertical multi-column content).
 
 ---
 
