@@ -75,7 +75,7 @@ the reader is ready (removed on destroy; tree-shaken from production):
 window.__tsuzuri = { doc, controller, dictState, extractTextAt, lookupAt }
 ```
 
-`doc` (getter) is the most recently loaded content document, `controller` (getter) the current
+`doc` (getter) is the current page's content document, `controller` (getter) the current
 `ReaderController` (a writing-mode change rebuilds it), `dictState` the card's `session.state`
 (`{open, result: {entries} | null, needsDownload, translation, translationOpen}`),
 `extractTextAt(doc, x, y)` the DOM extractor at iframe-local coordinates, and
@@ -132,11 +132,11 @@ The expected behaviour is CLAUDE.md's *Interaction model*; walk it on each size:
 1. Add the field and default to `ReaderSettings` / `DEFAULT_SETTINGS` in `src/services/types.ts`
    (persistence and backfill are automatic; the store drops keys `DEFAULT_SETTINGS` lacks).
 2. Add a control in `src/lib/reader/ReaderSettings.svelte` that calls `updateSettings({...})`
-   only. `Reader.svelte`'s `$effect`s apply settings: appearance keys → `applyAppearance`,
-   `marginScale` → `applyLayout`, `writingMode` → rebuild the controller, `showEnglish` →
-   dismiss the card, then `applyAppearance`. Add the key to the matching effect.
+   only. `Reader.svelte`'s `$effect`s apply settings: appearance keys + `marginScale` →
+   `applyAppearance` (which re-applies the layout), `writingMode` → rebuild the controller,
+   `showEnglish` → dismiss the card, then `applyAppearance`. Add the key to the matching effect.
 3. Read it in `src/services/reader/` (`appearanceCSS` in `styles.ts`, or `layoutFor` in
-   `layout.ts` via `applyLayout`).
+   `layout.ts`, both applied by `applyAppearance`).
 
 ## 7. On-device (iPhone / iPad)
 

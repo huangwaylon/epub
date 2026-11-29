@@ -36,16 +36,15 @@ export interface SelectionInfo {
 
 export interface ReaderCallbacks {
   onRelocate?: (d: RelocateDetail) => void
-  onLoad?: (doc: Document, index: number) => void
   onTap?: (info: TapInfo) => void
   onTurn?: () => void // a user page turn is starting
   onSelection?: (info: SelectionInfo) => void
   onSelectionCleared?: () => void
   /** A keydown inside a content document (iframe key events never reach the window). */
   onKey?: (e: KeyboardEvent) => void
-  onLink?: () => void // an internal link was followed
+  onLink?: () => void // an internal link is being followed
   onExternalLink?: (href: string) => void // set: foliate's `window.open` is suppressed
-  /** True if an overlay was dismissed: the wheel stroke is swallowed, not turned. */
+  /** True if an overlay was dismissed: the wheel stroke or link tap is swallowed. */
   dismissOverlay?: () => boolean
   onEnglish?: () => void // the book carries English (`.tsuzuri-en`); once per book
 }

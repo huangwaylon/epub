@@ -2,7 +2,8 @@
  * Page turns. foliate's own `animated` turn slides vertically for 縦書き, so it stays off:
  * each turn commits at once (the instant jump) and a WAAPI push then plays on the
  * `<foliate-view>`, the new page drifting in from the side the finger came from; an end
- * bounce at the first/last page. One turn at a time, at most one pending (latest wins).
+ * bounce at the first/last page. One turn at a time, at most one pending (latest wins);
+ * none while a navigation runs (`busy`), which waits for `idle()` first.
  */
 import { reducedMotion } from './styles'
 import type { Side } from './gestures'
@@ -20,6 +21,8 @@ export interface PageTurnerDeps {
   alive: () => boolean
   /** Relocates so far: a jump with none was dropped by foliate, so it isn't animated. */
   relocates: () => number
+  /** A navigation is running: a turn now is dropped. */
+  busy: () => boolean
 }
 
 export class PageTurner {
@@ -27,6 +30,7 @@ export class PageTurner {
   #d: PageTurnerDeps
   #pending: Side | null = null
   #anim: Animation | undefined
+  #loop: Promise<void> = Promise.resolve()
   turning = false
 
   constructor(el: HTMLElement, deps: PageTurnerDeps) {
@@ -40,8 +44,19 @@ export class PageTurner {
     this.#anim?.cancel()
   }
 
-  async turn(dir: Side): Promise<void> {
-    if (this.turning) return void (this.#pending = dir)
+  /** Resolves once the turn loop in flight (if any) has finished. */
+  idle(): Promise<void> {
+    return this.turning ? this.#loop : Promise.resolve()
+  }
+
+  turn(dir: Side): Promise<void> {
+    if (this.#d.busy()) return Promise.resolve()
+    if (!this.turning) return (this.#loop = this.#run(dir))
+    this.#pending = dir
+    return Promise.resolve()
+  }
+
+  async #run(dir: Side): Promise<void> {
     this.turning = true
     try {
       for (let next: Side | null = dir; next && this.#d.alive(); next = this.#pending) {

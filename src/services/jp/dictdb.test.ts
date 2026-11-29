@@ -17,7 +17,7 @@ type UpdateArgs = {
 const updateCalls: UpdateArgs[] = []
 const fakeDb = {
   ready: Promise.resolve(),
-  words: { state: 'empty', updateState: { type: 'idle' } as any },
+  words: { state: 'empty', updateState: { type: 'idle' } as any, version: null as any },
   listener: null as null | (() => void),
   addChangeListener(cb: () => void) {
     this.listener = cb
@@ -51,6 +51,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0))
 beforeEach(() => {
   fakeDb.words.state = 'empty'
   fakeDb.words.updateState = { type: 'idle' }
+  fakeDb.words.version = null
   updateCalls.length = 0
   warmupLookup.mockClear()
 })
@@ -153,6 +154,21 @@ describe('status publishing', () => {
     expect(store.dict).toMatchObject({ state: 'ok', updating: true, progress: 0.1 })
     expect(phase()).toBe('downloading')
   })
+
+  it("treats an interrupted multi-part download ('ok' with partInfo) as not installed", async () => {
+    const { getDb, isDictReady } = await fresh()
+    fakeDb.words.state = 'ok'
+    fakeDb.words.version = { major: 2, partInfo: { part: 15, parts: 43 } }
+    await getDb()
+    expect(store.dict.state).toBe('empty')
+    expect(phase()).toBe('missing')
+    expect(await isDictReady()).toBe(false)
+
+    fakeDb.words.version = { major: 2 } // the last part deletes partInfo
+    fakeDb.listener!()
+    expect(phase()).toBe('ready')
+    expect(await isDictReady()).toBe(true)
+  })
 })
 
 describe('cacheIpadic', () => {
@@ -192,31 +208,32 @@ describe('cacheIpadic', () => {
 })
 
 describe('download + prepare flows', () => {
-  it('downloadAndWarmDictionary caches IPADIC after the download', async () => {
-    const { downloadAndWarmDictionary } = await fresh()
+  it('downloadAndCacheDictionary caches IPADIC after the download and never warms the worker', async () => {
+    const { downloadAndCacheDictionary } = await fresh()
     const add = vi.fn(async () => {})
     vi.stubGlobal('caches', { open: async () => ({ match: async () => undefined, add }) })
-    const p = downloadAndWarmDictionary()
+    const p = downloadAndCacheDictionary()
     await flush()
     expect(add).not.toHaveBeenCalled()
     updateCalls[0].onUpdateComplete()
     await p
     expect(add).toHaveBeenCalled()
-    expect(warmupLookup).toHaveBeenCalled()
+    expect(warmupLookup).not.toHaveBeenCalled()
+    expect(store.dict.warming).toBe(false)
   })
 
-  it('downloadAndWarmDictionary also builds kuromoji, keeping `warming` up until it is ready', async () => {
-    const { downloadAndWarmDictionary } = await fresh()
-    vi.stubGlobal('caches', undefined)
-    let finishWarm!: (v: boolean) => void
-    warmupLookup.mockImplementationOnce(() => new Promise<boolean>((r) => (finishWarm = r)))
-    const p = downloadAndWarmDictionary()
+  it('downloadAndCacheDictionary keeps `warming` (preparing) up while IPADIC is cached', async () => {
+    const { downloadAndCacheDictionary } = await fresh()
+    const pending: (() => void)[] = []
+    const add = vi.fn(() => new Promise<void>((r) => pending.push(r)))
+    vi.stubGlobal('caches', { open: async () => ({ match: async () => undefined, add }) })
+    const p = downloadAndCacheDictionary()
     await flush()
     fakeDb.words.state = 'ok'
     updateCalls[0].onUpdateComplete()
     await flush()
     expect(phase()).toBe('preparing')
-    finishWarm(true)
+    pending.forEach((r) => r())
     await p
     expect(phase()).toBe('ready')
   })

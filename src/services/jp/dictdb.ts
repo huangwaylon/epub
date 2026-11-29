@@ -1,5 +1,5 @@
 import { JpdictIdb, updateWithRetry } from '@birchill/jpdict-idb'
-import { clearLookupCache, warmupLookup } from './lookupClient'
+import { clearLookupCache } from './lookupClient'
 import { IPADIC_CACHE, ipadicUrls } from './ipadic'
 
 /** The shared jpdict-idb instance and offline readiness: JMdict (IndexedDB) and the IPADIC
@@ -10,7 +10,7 @@ export interface DictStatus {
   state: 'init' | 'empty' | 'ok' | 'unavailable'
   updating: boolean
   progress: number
-  /** IPADIC being cached and kuromoji built after the JMdict download. */
+  /** IPADIC being cached after the JMdict download. */
   warming: boolean
   /** A permanent failure, or — while `updating` — the transient retry message. */
   error?: string
@@ -42,10 +42,17 @@ let download: Promise<void> | null = null
 /** jpdict-idb has a retry queued for a transient failure (offline / network). */
 let retrying = false
 
+/** jpdict-idb reports 'ok' once any part is in; a `partInfo` left on the version means an
+ *  interrupted multi-part download (it is deleted with the last part): not installed. */
+function wordsState(d: JpdictIdb): DictStatus['state'] {
+  const w = d.words
+  return w.state === 'ok' && w.version?.partInfo ? 'empty' : w.state
+}
+
 function syncState(): void {
   if (!db) return
   const words = db.words
-  const patch: Partial<DictStatus> = { state: words.state }
+  const patch: Partial<DictStatus> = { state: wordsState(db) }
   const u = words.updateState
   if (u.type !== 'idle' && retrying) {
     retrying = false
@@ -84,7 +91,7 @@ export async function isDictReady(): Promise<boolean> {
   if (status.state === 'ok') return true
   try {
     const d = await getDb()
-    return d.words.state === 'ok'
+    return wordsState(d) === 'ok'
   } catch {
     // Callers treat this as a plain readiness probe.
     return false
@@ -196,14 +203,13 @@ export async function cacheIpadic(): Promise<boolean> {
   }
 }
 
-/** "Download": JMdict, then the IPADIC cache and a kuromoji build, so the next lookup is
- *  morphological (and segmentation works offline). */
-export async function downloadAndWarmDictionary(lang = 'en'): Promise<void> {
+/** "Download": JMdict, then the IPADIC cache so segmentation works offline. Warming the
+ *  lookup worker is the open Reader's job (on `dict.ready`), never the Shelf's. */
+export async function downloadAndCacheDictionary(lang = 'en'): Promise<void> {
   await downloadDictionary(lang)
   setStatus({ warming: true })
   try {
     await cacheIpadic()
-    await warmupLookup()
   } finally {
     setStatus({ warming: false })
   }

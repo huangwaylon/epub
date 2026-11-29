@@ -14,7 +14,6 @@ import { wordAnchor, type AnchorRect } from '../util/anchoredPosition'
 
 export interface DefineDeps {
   controller: () => ReaderController | null
-  englishFor: (node: Node | null | undefined) => Element | null // null: none, or show-all on
   addHighlight: (cfi: string, text: string, headword?: string) => void // Reader's paint + record path
 }
 
@@ -111,7 +110,7 @@ export class DefineSession {
     this.#tint = null
     const reset = { text: '', tapOffset: 0, ruby: [], cfi: '', word: '', headword: '', justSaved: false, doc: null, positions: [] }
     Object.assign(this, reset, o, { key: this.key + 1, open: true, anchor, vertical })
-    this.#english = this.#deps.englishFor(node)
+    this.#english = this.#deps.controller()?.englishFor(node) ?? null // null: none, or show-all on
     this.translation = this.#english?.textContent?.trim() ?? ''
     // Without a dictionary the translation is all this tap can give.
     this.translationOpen = !!this.translation && (this.needsDownload || this.#english === this.#expanded?.deref())
