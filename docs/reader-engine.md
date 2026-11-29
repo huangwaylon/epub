@@ -53,7 +53,7 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 | `<foliate-view>` member | Behaviour |
 | --- | --- |
 | `open(book)` | `makeBook`, pick renderer, wire renderer events. No paint. |
-| `init({lastLocation, showTextStart})` | Go to `lastLocation`, else bodymatter. First paint. |
+| `init({lastLocation, showTextStart})` | Go to `lastLocation`, else the bodymatter landmark (or first linear section). First paint. |
 | `goTo(target)` / `goToFraction(frac)` | CFI / href / index, or a whole-book fraction. Not animated. |
 | `goLeft()` / `goRight()` | Honour `book.dir` (`goLeft` = `next()` in rtl). Raw `prev`/`next` are never called. |
 | `getSectionFractions()`, `getCFI(index, range)`, `resolveCFI(cfi)` | Section start fractions; build a CFI; resolve to `{index, anchor}` synchronously. |
@@ -82,7 +82,7 @@ Listeners sit on the host element on `#ac` (aborted by `destroy()`).
 
 `new ReaderController(container, settings, callbacks)` appends a full-size `<foliate-view>`;
 nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`, `hasEnglish`,
-`turning`.
+`turning`. The module also exports `prefetchEngine()` (imports foliate's zip/epub/paginator chunks in parallel at Reader mount).
 
 | Method | Behaviour |
 | --- | --- |
@@ -95,6 +95,7 @@ nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`
 | `englishFor(node)` | The unit's English for the card, only while show-all is off. |
 | `cfiForSelection(doc, range)` | `normalizeTextRange` → `clampOutOfEnglish` → `getCFI`; `null` if unknown or empty. |
 | `currentSnippet()` | The page's opening text (bookmark label). |
+| `clearSelection()` | `view.deselect()` (the selection toolbar's close). |
 | `addHighlight` / `removeHighlight` / `setHighlights` | Render state only (§9). Seed with `setHighlights` before `open()`. |
 | `destroy()` | Idempotent and safe mid-open: aborts all listeners, cancels the sweep and turns, `view.close()` + `book.destroy()`; no callback fires afterwards. |
 
@@ -232,7 +233,7 @@ bounce (`BOUNCE_MS` 260). A turn foliate dropped (no relocate) isn't animated.
 `trackGestures(target, {turn, crosses, onTap, shouldIgnoreUp?, canSwipeEarly?}, signal)` is
 attached to each content document (`attachDocument`, with its own `AbortController`: an abort
 signal keeps its target alive) and to the host (margins; iframe events don't bubble out, so
-nothing is handled twice; a synthetic margin gesture is dispatched on the host).
+nothing is handled twice).
 
 | Constant | Value |
 | --- | --- |
@@ -248,7 +249,7 @@ nothing is handled twice; a synthetic margin gesture is dispatched on the host).
 - **Mouse:** never swipes (a drag selects); a content `mousedown` with `detail > 1` is
   cancelled, so a double-click doesn't select a word.
 - Non-primary pointers are ignored (`multi` blocks the early swipe); `pointercancel` ends the
-  gesture. `shouldIgnoreUp` is true only for a press inside the live selection.
+  gesture (committing a decided section-crossing swipe). `shouldIgnoreUp` is true only for a press inside the live selection.
 - **Wheel** (`createWheelAccumulator`, `trackWheel`): one turn per stroke (threshold 50 px;
   then input is swallowed until 200 ms of quiet, an inertia tail); vertical = reading order,
   horizontal like a finger. A stroke that would turn while an overlay is open only dismisses
@@ -274,7 +275,7 @@ nothing is handled twice; a synthetic margin gesture is dispatched on the host).
    toward that half.
 
 `isGhostClick` (`onclickcapture` on `.reader`) swallows the browser's click for a routed tap
-and a click on a bar that appeared under the finger within 450 ms. A tap on a bar's empty area
+(within 400 ms / 30 px) and a click on a bar that appeared under the finger within 450 ms. A tap on a bar's empty area
 hides the bars.
 
 **Keys** (`onKey`, window + forwarded from content documents). With a card open: Esc closes;
@@ -305,12 +306,12 @@ Progress, highlights and bookmarks all anchor by CFI (stable across reflow). Ren
 **One create/remove pair** in `Reader.svelte`: `addHighlight(cfi, text, headword?)` paints
 (unless already highlighted), then `addHighlightRecord` (deduped on CFI, in memory now,
 IndexedDB in the background); `removeHighlight(cfi)` removes every record at the CFI and
-unpaints. Every user removal goes through `onRemoveAnnotation`: removed now, one coalescing
+unpaints. Every user removal (except a card silently undoing its own save, §8) goes through `onRemoveAnnotation`: removed now, one coalescing
 **Undo** toast (`showUndo` → `restoreAnnotations`, which repaints via `setHighlightPainter`).
 
 **Word records** (a highlight with `headword`): `#markMatch` saves the match when
-**Highlight looked-up words** is on, unless it is in a heading/TOC/link, inside a saved record
-(`savedRecord`), or `autoSaveable` rejects it ([japanese.md §8a](japanese.md)). The card's
+**Highlight looked-up words** is on, unless it is in a heading/TOC/link, already saved
+(`savedRecord`: a record at or enclosing the CFI, or the same headword elsewhere), or `autoSaveable` rejects it ([japanese.md §8a](japanese.md)). The card's
 strip offers **Save word** / **Saved · Remove** (**Saved elsewhere · Remove** when the
 headword's record is at another spot) / **Remove highlight**. Spelled from
 `positions`, never `range.toString()`.
@@ -318,7 +319,7 @@ headword's record is at another spot) / **Remove highlight**. Spelled from
 **Drawing.** `setHighlights` is called before `open()`, so the opening section draws its own
 share during `init` (no whole-book sweep); called later it redraws loaded sections. Unloaded
 sections draw on `create-overlay`. `drawSections(indices)` orders more than 24 highlights
-`nearestFirst(cfis, lastCFI)` (document order, binary search, alternate outward) so the
+`nearestFirst(cfis, lastCFI)` (sorted into document order, then alternating outward from it) so the
 visible page paints first, then draws 24 per task so a swipe never waits; foliate's own
 redraw is chunked too (patch 10). A generation counter abandons an older sweep.
 
