@@ -71,7 +71,8 @@ functions so persistence and side effects run together.
 
 `savedRecord(cfi, headword?)` is the record a tapped word is already saved in: the highlight
 at that CFI, one containing it, or a word record with the same headword (one per headword
-per book). A highlight with a `headword` is a saved word.
+per book). A highlight with a `headword` is a saved word. Containment uses per-section spans
+parsed once per CFI in `setItems` (`cfiSpan` in `services/cfi.ts`), so a tap parses only its own CFI.
 
 The dictionary card's state is not a store: `DefineSession` (`lib/reader/defineCard.svelte.ts`)
 is owned by `Reader.svelte` ([reader-engine.md §8](./reader-engine.md#8-tap-routing-keys--the-define-session-readersvelte-definecardsveltets)).
@@ -120,4 +121,4 @@ is owned by `Reader.svelte` ([reader-engine.md §8](./reader-engine.md#8-tap-rou
 | `services/chapters.ts`, `cfi.ts`, `translation.ts` | Scrubber chapter starts; CFI ordering (`nearestFirst`, `cfiWithinPage`, …); English-unit markup helpers ([translation.md](./translation.md)). |
 | `services/viewport.ts`, `services/storage/*` | iOS viewport; IndexedDB, EPUB bytes, Storage API ([storage-pwa-ios.md](./storage-pwa-ios.md)). |
 | `services/jp/*` | Dictionary, lookup worker, segmentation, extraction, saved-word rules ([japanese.md](./japanese.md)). |
-| `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`), `paginator.js`, `epub.js`, `epubcfi.js`, `overlayer.js`, `vendor/zip.js`; unused format modules excluded from the precache. Patches 1–11 ([reader-engine.md §1](./reader-engine.md#1-foliate-js-and-the-local-patches)). |
+| `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`), `paginator.js`, `epub.js`, `epubcfi.js`, `overlayer.js`, `vendor/zip.js`; unused format modules excluded from the precache. Patches 1–13 ([reader-engine.md §1](./reader-engine.md#1-foliate-js-and-the-local-patches)). |

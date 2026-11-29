@@ -106,6 +106,47 @@ const resolveURL = (url, relativeTo) => {
     }
 }
 
+// TSUZURI PATCH (13): a content document is a same-origin blob, so a book's script would
+// get the app's storage. The iframe keeps `allow-scripts` (WebKit needs it for listeners
+// attached from the parent), so (X)HTML gets a CSP <meta> first in <head>, ahead of any
+// <link>/<style>: no script, frame or object, and only blob:/data: subresources (no
+// network). SVG ignores a meta CSP, so its scripts, handlers and remote URLs are stripped
+// instead. XSLT processing instructions go too (a transform's result would replace the
+// CSP'd document). `routeType` sends every document-capable type (a `;charset` parameter,
+// any other XML) through this path, and `inertType` turns any unsanitised blob that could
+// render as a document into text/plain.
+export const routeType = type => {
+    const t = String(type ?? '').split(';')[0].trim().toLowerCase()
+    return t === MIME.XHTML || (t !== MIME.SVG && /[/+]xml$/.test(t)) ? MIME.XHTML : t
+}
+export const inertType = type => !type || /html|xml|svg|xsl/i.test(type) ? 'text/plain' : type
+const CONTENT_CSP = "script-src 'none'; object-src 'none'; frame-src 'none'; "
+    + "default-src blob: data:; img-src blob: data:; font-src blob: data:; "
+    + "media-src blob: data:; style-src blob: data: 'unsafe-inline'"
+const sandboxContent = (doc, mediaType) => {
+    // Also covers a <script> placed before <head>, which would run ahead of the meta.
+    for (const el of doc.querySelectorAll('script')) el.remove()
+    for (const pi of [...doc.childNodes]) if (pi instanceof ProcessingInstruction
+        && pi.target === 'xml-stylesheet' && /xsl/i.test(pi.data)) pi.remove()
+    if (mediaType === MIME.SVG) {
+        for (const el of doc.querySelectorAll('iframe, object, embed')) el.remove()
+        for (const el of doc.querySelectorAll('*')) for (const { name, value } of [...el.attributes])
+            if (/^on/i.test(name) || /^\s*javascript:/i.test(value)
+                || (/(^|:)(href|src)$/i.test(name) && /^\s*(\w+:)?\/\//.test(value)))
+                el.removeAttribute(name)
+        return
+    }
+    const root = doc.documentElement
+    if (!root) return
+    const ns = root.namespaceURI
+    let head = doc.head ?? root.querySelector(':scope > head')
+    if (!head) head = root.insertBefore(doc.createElementNS(ns, 'head'), root.firstChild)
+    const meta = doc.createElementNS(ns, 'meta')
+    meta.setAttribute('http-equiv', 'Content-Security-Policy')
+    meta.setAttribute('content', CONTENT_CSP)
+    head.insertBefore(meta, head.firstChild)
+}
+
 const isExternal = uri => /^(?!blob)\w+:/i.test(uri)
 
 // like `path.relative()` in Node.js
@@ -762,6 +803,9 @@ class Loader {
     // load manifest item, recursively loading all resources as needed
     async loadItem(item, parents = []) {
         if (!item) return null
+        // TSUZURI PATCH (13): route by the normalised type (see `routeType`)
+        const routed = routeType(item.mediaType)
+        if ([MIME.XHTML, MIME.HTML, MIME.CSS, MIME.SVG].includes(routed)) item.mediaType = routed
         const { href, mediaType } = item
 
         const isScript = MIME.JS.test(item.mediaType)
@@ -781,7 +825,7 @@ class Loader {
         if (shouldReplace) return this.loadReplaced(item, parents)
         // NOTE: this can be replaced with `Promise.try()`
         const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))
-        return this.createURL(href, tryLoadBlob, mediaType, parent)
+        return this.createURL(href, tryLoadBlob, inertType(mediaType), parent) // TSUZURI PATCH (13)
     }
     async loadHref(href, base, parents = []) {
         if (isExternal(href)) return href
@@ -858,7 +902,7 @@ class Loader {
             for (const el of doc.querySelectorAll('[style]'))
                 el.setAttribute('style',
                     await this.replaceCSS(el.getAttribute('style'), href, parents))
-            // TODO: replace inline scripts? probably not worth the trouble
+            sandboxContent(doc, item.mediaType) // TSUZURI PATCH (13)
             const result = new XMLSerializer().serializeToString(doc)
             return this.createURL(href, result, item.mediaType, parent)
         }

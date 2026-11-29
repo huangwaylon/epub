@@ -59,6 +59,7 @@ export interface FoliateView extends HTMLElement {
   goLeft(): Promise<void>
   goRight(): Promise<void>
   goToFraction(frac: number): Promise<void>
+  goToTextStart(): Promise<void>
   getSectionFractions(): number[]
   getCFI(index: number, range: Range): string
   resolveCFI(cfi: string): { index: number; anchor?: unknown } | undefined

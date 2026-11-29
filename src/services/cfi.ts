@@ -1,9 +1,9 @@
 // @ts-ignore — vendored JS module, no type declarations
 import { parse, collapse, compare } from '../vendor/foliate-js/epubcfi.js'
 
-type Point = unknown
+export type Point = unknown
 
-function startPoint(cfi: string): Point | null {
+export function startPoint(cfi: string): Point | null {
   if (!cfi) return null
   try {
     const p = collapse(parse(cfi))
@@ -45,19 +45,32 @@ export function nearestFirst(cfis: readonly string[], here: string): string[] {
   return out.concat(bad)
 }
 
+/** A range CFI's start and (exclusive) end, or a point CFI (`end` null); parsed once for
+ *  repeated `spanContains` checks. Null if unparseable. */
+export type CfiSpan = { start: Point; end: Point | null }
+
+export function cfiSpan(cfi: string): CfiSpan | null {
+  try {
+    const page = parse(cfi)
+    const start = collapse(page)
+    if (!Array.isArray(start) || !start[0]?.length) return null
+    return { start, end: page.parent ? collapse(page, true) : null }
+  } catch {
+    return null
+  }
+}
+
+export function spanContains(span: CfiSpan, p: Point): boolean {
+  return span.end ? cmp(p, span.start) >= 0 && cmp(p, span.end) < 0 : cmp(p, span.start) === 0
+}
+
 /** Whether `cfi`'s start lies in the page range `pageCfi` (end exclusive); survives reflow. */
 export function cfiWithinPage(cfi: string, pageCfi: string): boolean {
   if (!cfi || !pageCfi) return false
   if (cfi === pageCfi) return true
-  try {
-    const page = parse(pageCfi)
-    const p = startPoint(cfi)
-    if (!p) return false
-    if (!page.parent) return cmp(p, collapse(page)) === 0
-    return cmp(p, collapse(page)) >= 0 && cmp(p, collapse(page, true)) < 0
-  } catch {
-    return false
-  }
+  const span = cfiSpan(pageCfi)
+  const p = span && startPoint(cfi)
+  return !!p && spanContains(span, p)
 }
 
 /** A copy of `items` in reading order by `cfi`, each parsed once; bad CFIs last. */

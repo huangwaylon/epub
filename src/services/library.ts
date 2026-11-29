@@ -2,11 +2,26 @@ import type { BookMeta } from './types'
 import { putBook, getBookFile, deleteBook, hasBook } from './storage/blobs'
 import { getAllBooks, getBookMeta, moveBookData, purgeBookRows, putBookMeta } from './storage/db'
 
+const IMPORT_ERRORS = {
+  'not-epub': 'can’t be opened: damaged or not an EPUB',
+  drm: 'can’t be opened: DRM-protected',
+  empty: 'can’t be opened: no readable pages',
+}
+
+/** `message` follows the file's name ("“X” can’t be opened: DRM-protected"). */
 export class ImportError extends Error {
-  constructor(readonly code: 'not-epub' | 'empty') {
-    super(code === 'empty' ? 'The EPUB has no readable pages.' : 'Not a readable EPUB.')
+  constructor(readonly code: keyof typeof IMPORT_ERRORS) {
+    super(IMPORT_ERRORS[code])
     this.name = 'ImportError'
   }
+}
+
+/** Toast sentence for a failed import; `{}` stands for the file name(s), so failures with
+ *  the same cause share one sentence. */
+export function importFailure(err: unknown): string {
+  if (err instanceof ImportError) return `{} ${err.message}.`
+  if ((err as Error)?.name === 'QuotaExceededError') return 'Not enough storage to import {}. Free up space and try again.'
+  return 'Couldn’t import {}.'
 }
 
 export function friendlyOpenError(err: unknown): { title: string; body: string } {
@@ -57,6 +72,26 @@ async function thumbnailCover(blob: Blob | undefined): Promise<Blob | undefined>
   }
 }
 
+const CONTENT_TYPES = new Set(['application/xhtml+xml', 'text/html', 'application/x-dtbncx+xml'])
+
+/** ADEPT / LCP encrypt the chapters themselves. Font obfuscation (IDPF, Adobe, or a vendor's
+ *  own algorithm) encrypts only fonts, and those books still read fine. */
+async function encryptsContent(book: any): Promise<boolean> {
+  const xml: string | null = await Promise.resolve(book.loadText?.('META-INF/encryption.xml')).catch(() => null)
+  if (!xml) return false
+  const content = new Set<string>(book.sections?.map((s: any) => s?.id))
+  for (const item of book.resources?.manifest ?? []) if (CONTENT_TYPES.has(item.mediaType)) content.add(item.href)
+  // A regex, not DOMParser: OCF URIs are root-relative, and the attribute is all we need.
+  for (const [, uri] of xml.matchAll(/CipherReference\b[^>]*?\bURI\s*=\s*["']([^"']*)["']/g)) {
+    let path = uri.replace(/^\//, '')
+    try {
+      path = decodeURI(path) // manifest hrefs are decoded
+    } catch {}
+    if (content.has(path)) return true
+  }
+  return false
+}
+
 /** Throws `ImportError` for an unreadable EPUB or no linear spine; bad metadata falls back. */
 async function parseMeta(file: File) {
   const title = file.name.replace(/\.epub$/i, '')
@@ -69,6 +104,7 @@ async function parseMeta(file: File) {
     throw new ImportError('not-epub')
   })
   if (!book?.sections?.some((s: any) => s?.linear !== 'no')) throw new ImportError('empty')
+  if (await encryptsContent(book)) throw new ImportError('drm')
   try {
     const meta = book.metadata ?? {}
     out.title = flattenLangMap(meta.title) || out.title

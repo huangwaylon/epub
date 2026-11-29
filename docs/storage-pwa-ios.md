@@ -94,7 +94,8 @@ annotations to a new id (bundled-book update, §4a).
 3. `Promise.allSettled([putBook(id, file), meta ?? parseMeta(file)])`, settled so a rollback
    never races the write. With `meta` foliate isn't loaded. `parseMeta` imports foliate's
    `makeBook` dynamically and throws `ImportError('not-epub')` for an unreadable file or
-   `ImportError('empty')` with no linear spine item; bad metadata falls back to the file-name
+   `ImportError('empty')` with no linear spine item, or `ImportError('drm')` when
+   `META-INF/encryption.xml` encrypts a content document (font obfuscation still imports); bad metadata falls back to the file-name
    title and no cover. `flattenLangMap` prefers `ja`, then `ja_JP`, then the first value. The
    cover is downscaled to a 320px-wide WebP via `OffscreenCanvas`, keeping the original if
    that fails or is larger.
