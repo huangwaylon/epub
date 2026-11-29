@@ -140,5 +140,3 @@ export async function lookupOutcome(text: string, tapOffset: number, ruby: RubyS
   if (reply.ready === true && settled && !getDictStatus().updating) cacheSet(key, result)
   return toOutcome(result)
 }
-// TODO(P4/P6): temporary alias; remove once defineCard/Reader use lookupOutcome.
-export const lookupAt = (t: string, o: number) => lookupOutcome(t, o).then((r) => (r.kind === 'hit' ? r.result : null))
