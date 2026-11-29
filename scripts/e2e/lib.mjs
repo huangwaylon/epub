@@ -81,13 +81,10 @@ export async function waitDoc(page, timeout = 60_000) {
 
 /** Open a shelf book by (partial) title — the shelf is most-recently-opened first. */
 export async function openBookByTitle(page, title) {
-  await page.waitForSelector('[aria-label="Library"], .grid', { timeout: 30_000 })
-  const ok = await page.evaluate((t) => {
-    const b = [...document.querySelectorAll('button.card:not(.bundled-card)')].find((x) => x.textContent.includes(t))
-    b?.click()
-    return !!b
-  }, title)
+  const find = (t) => [...document.querySelectorAll('button.card:not(.bundled-card)')].find((x) => x.textContent.includes(t))
+  const ok = await page.waitForFunction(`!!(${find})(${JSON.stringify(title)})`, { timeout: 30_000 }).catch(() => null)
   if (!ok) throw new Error(`book not found: ${title}`)
+  await page.evaluate(`(${find})(${JSON.stringify(title)}).click()`)
   await waitDoc(page)
 }
 
@@ -123,14 +120,16 @@ function pointer(page, sx, sy, dx, type) {
       const fr = doc.defaultView.frameElement.getBoundingClientRect()
       const [x, y] = [sx - fr.left, sy - fr.top]
       const el = doc.elementFromPoint(x, y) ?? doc.body
-      const o = { bubbles: true, cancelable: true, composed: true, clientY: y, isPrimary: true, pointerType: type, pointerId: 1, button: 0 }
+      // screenX/Y too: swipes are measured in screen space (the iframe moves on a turn).
+      const o = { bubbles: true, cancelable: true, composed: true, clientY: y, screenY: sy, isPrimary: true, pointerType: type, pointerId: 1, button: 0 }
+      const at = (d) => ({ ...o, clientX: x + d, screenX: sx + d })
       const PE = doc.defaultView.PointerEvent
-      el.dispatchEvent(new PE('pointerdown', { ...o, clientX: x }))
+      el.dispatchEvent(new PE('pointerdown', at(0)))
       for (let i = 1; dx && i <= 6; i++) {
         await new Promise((r) => setTimeout(r, 16))
-        doc.dispatchEvent(new PE('pointermove', { ...o, clientX: x + (dx * i) / 6 }))
+        doc.dispatchEvent(new PE('pointermove', at((dx * i) / 6)))
       }
-      el.dispatchEvent(new PE('pointerup', { ...o, clientX: x + dx }))
+      el.dispatchEvent(new PE('pointerup', at(dx)))
       if (!dx) el.dispatchEvent(new doc.defaultView.MouseEvent('click', { ...o, clientX: x }))
     },
     sx, sy, dx, type,
