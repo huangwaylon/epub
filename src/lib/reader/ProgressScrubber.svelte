@@ -16,7 +16,7 @@
     /** Chapter title at a book fraction, shown in the drag bubble. */
     labelAt?: (frac: number) => string
     onseek?: (frac: number) => void
-    /** One page forward (1) or back (-1): Up/Right raise the value (ARIA), whatever the book's direction. */
+    /** Up/Down: one page forward (1) or back (-1), so the value follows the key (ARIA). */
     onstep?: (dir: 1 | -1, e: KeyboardEvent) => void
   } = $props()
 
@@ -94,8 +94,9 @@
     if (flashTimer) clearTimeout(flashTimer)
   })
 
-  // Arrows step one page; Home/End jump. PageUp/PageDown bubble to the reader.
-  const STEP: Record<string, 1 | -1> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }
+  // Up/Down step one page; Home/End jump. Left/Right bubble to the reader's goLeft/goRight,
+  // which already match the mirrored rtl track (ARIA: Left/Right swap in RTL). PageUp/PageDown bubble too.
+  const STEP: Record<string, 1 | -1> = { ArrowUp: 1, ArrowDown: -1 }
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Home' || e.key === 'End') onseek?.(e.key === 'Home' ? 0 : 1)
     const dir = STEP[e.key]

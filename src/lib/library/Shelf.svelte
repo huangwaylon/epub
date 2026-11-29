@@ -150,8 +150,8 @@
               </div>
             </button>
             <!-- labelledby, not an English aria-label: the title keeps its lang="ja". -->
-            <span id="bo-{book.id}" hidden>Options for</span>
             <button class="icon-btn more" onclick={() => (menuFor = book)} aria-labelledby="bo-{book.id} bt-{book.id}">
+              <span id="bo-{book.id}" hidden>Options for</span>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
               </svg>

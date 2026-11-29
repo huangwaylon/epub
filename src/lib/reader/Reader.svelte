@@ -292,7 +292,8 @@
     if (!heldDismiss && !(e.repeat && controller!.turning)) void go()
     if ((e.target as Element | null)?.closest?.('.bar')) chromeVisible = true // keyboard focus stays on the scrubber
   }
-  /** The focused slider's arrows: forward/back in reading order, so the value moves with the key. */
+  /** The focused slider's Up/Down: forward/back in reading order, so the value moves with the key
+   *  (onKey's Up/Down follow the page instead). Shares turnByKey's repeat/dismiss/chrome handling. */
   function step(dir: 1 | -1, e: KeyboardEvent) {
     if (status !== 'ready' || !controller) return
     turnByKey(e, () => (dir > 0 ? controller!.goForward() : controller!.goBackward()))
@@ -359,12 +360,14 @@
       onLink: () => jumpTo(),
       onEnglish: () => (hasEnglish = true),
     }))
+    const englishAtOpen = settings.showEnglish
     // Before open: each section then draws its own highlights as it loads.
     c.setHighlights(annotations.items.filter((a) => a.kind === 'highlight').map((a) => a.cfi))
     await c.open(file, cfi)
     if (gen !== openGen || destroyed) return
     opening = false
-    c.applyAppearance(settings) // a Show English toggle during open was skipped (idempotent)
+    // A Show English toggle during open was skipped by its effect; restyle only then.
+    if (settings.showEnglish !== englishAtOpen) c.applyAppearance(settings)
     toc = c.view.book?.toc ?? []
     rtlBook = c.bookDir === 'rtl'
     vertical = c.vertical
