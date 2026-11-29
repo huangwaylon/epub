@@ -189,7 +189,8 @@ with `match`.
   *usually kana* (≥ half the matched senses `uk`), has only rare/`ateji` kanji (の: 乃), or only
   the reading is common (ぼんやり); else the first matched kanji (した → 下).
 - Reading: the ruby-fitting one, else the hit, else the first matched. `kanaOnly = !k.length ||
-  headword === reading`; `pitch` = that reading's downstep (omitted for grammatical entries).
+  headword === reading`; `pitch` = that reading's downstep (omitted when every matched sense is
+  prt/aux/aux-v/aux-adj/cop/conj).
 - `grammar`: the primary (first matched) sense has a `NOT_VOCAB` code (prt, aux, aux-v,
   aux-adj, cop, conj, suf, pref, n-suf, pn, adj-pn, int, vs-i; plus `exp` on a kana hit:
   かもしれない), or any matched sense is `aux-v` (居る for 〜ている). `phrase`: every matched
@@ -261,7 +262,7 @@ disposed on reader exit. The card's **Try again** disposes it and re-runs the lo
 
 ## 7. Dictionary lifecycle (`dictdb.ts`, main thread)
 
-Only the jpdict-idb `words` series is used; glosses are English (`'en'` at every call site).
+Only the jpdict-idb `words` series is used; glosses are English (`lang` defaults to `'en'`).
 
 | API | Behaviour |
 | --- | --- |
@@ -337,7 +338,7 @@ whose top reading has a `grammar` entry (した → する, こと); a single ka
 | `deinflect.test.ts`, `segment.test.ts` | Plain forms among candidates (美しかった → 美しい); build gating/retry, `tokenSpanAt` offsets. |
 | `extract.test.ts` | Fake DOM with per-character rects: caret-boundary correction, node crossing, furigana → base, blank ⇒ `null`, `WORD_CHAR`, brackets, run caps, slack, block / `<br>` / ・ breaks, English, `rangeForSpan`, `rubyReadings`. |
 | `segment.golden.test.ts` | Runs the staging script into a temp dir; stock `tokenize()` and the lean loader + `tokenSpans` give identical boundaries over `__fixtures__/corpus-ja.txt` and 5,000 seeded random strings; no `tid_pos`; 11 character classes. |
-| `lookup.test.ts` | Token vs. greedy paths, waiting on / giving up on the build, window bounds, `candidateMatches`, merging and ranking, `toEntry`, `ready` at decision time, `warmup`; golden cases (header comment: how to add one). |
+| `lookup.test.ts` | Token vs. greedy paths, waiting on / giving up on the build, window bounds, `candidateMatches`, merging and ranking, `toEntry`, `ready` at decision time, `warmup`; golden cases (the comment above the golden suite: how to add one). |
 | `lookupClient.test.ts`, `lookup.worker.test.ts` | Protocol (`ready`, `ping`, `warmup`, thrown ⇒ `error`); lazy construction, ready-only cache (survives dispose, nothing mid-download), ping, timeouts, `unavailable`, ruby in the key. |
 | `vocab.test.ts`, `stores/annotations.test.ts`, `lib/util/pitch.test.ts` | `autoSaveable` table; `savedRecord` order; morae and the four pitch patterns. |
 | `dictdb.test.ts` | Status publishing (early `'ok'` while updating), shared download, transient ⇒ `'retrying'`, `updateNow`, permanent rejection, `cacheIpadic`, download + prepare flows. |

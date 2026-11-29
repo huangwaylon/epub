@@ -37,7 +37,7 @@ Read [`docs/japanese.md`](../../../docs/japanese.md) first (the reference); this
 - `ready` is captured **before** the IndexedDB awaits; only ready results are cached, never
   mid-download (`RESULT_CACHE`: main thread, keyed with ruby, survives the worker).
   `dict.ready` is the lookup gate; `unavailable` is never cached.
-- kuromoji is boundaries-only: no `tokenize()`, no `tid_pos`, no JS inflate library (≈30 MB
+- kuromoji is boundaries-only: no `tokenize()`, no `tid_pos`, no JS inflate library (≈30–33 MB
   resident, measured in desktop Chromium).
 - Keep in sync: `STAGED` (staging script) = `IPADIC_FILES` (`ipadic.ts`); `IPADIC_CACHE` =
   workbox `cacheName` (`kuromoji-ipadic-v2`, no `expiration`).
