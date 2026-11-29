@@ -83,7 +83,7 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
   }
   // One toast for the whole selection: a standalone iOS PWA has no visible console.
   const msg: string[] = []
-  for (const [why, names] of failed) msg.push(why.replace('{}', quoted(names)))
+  for (const [why, names] of failed) msg.push(why.replace('{}', () => quoted(names)))
   if (skipped.length) msg.push(`${quoted(skipped)} ${skipped.length === 1 ? 'isn’t an EPUB' : 'aren’t EPUBs'}.`)
   if (msg.length) showToast({ message: msg.join(' '), duration: 6000 })
   else if (restored.length) showToast({ message: `Restored ${quoted(restored)}` })

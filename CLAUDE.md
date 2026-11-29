@@ -141,8 +141,9 @@ npm run build    # production build → dist/ (base /epub/)
   fraction = page start; (10) chunked `Overlayer.redraw`; (11) text-node-rect highlights that
   skip English (plus inline gaiji images); (12) a failed section load keeps the current
   section; (13) `epub.js` puts a script-blocking, network-blocking CSP `<meta>` in every
-  content doc and strips scripts/handlers from SVG spine docs (book scripts would run with
-  the app's origin and storage). `animated` stays **off**; turns are animated by the app. Content is in a
+  content doc and strips scripts/handlers from SVG spine docs, routing every
+  document-capable media type (`;charset`, any XML) through that path and serving any other
+  document-like blob as text/plain (book scripts would run with the app's origin and storage). `animated` stays **off**; turns are animated by the app. Content is in a
   **closed-shadow iframe**, reachable only via foliate's `load` event `doc` (or `__tsuzuri`).
 - **Layout comes from settings, not the viewport:** `layoutFor` (`reader/layout.ts`) —
   margin from the short screen side, 2-up in landscape, 縦書き columns capped on one centred
