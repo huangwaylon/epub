@@ -99,7 +99,7 @@ export function visibleGlyphs(page, max = 50) {
     for (let n; (n = walker.nextNode()) && out.length < max; ) {
       if (n.parentElement.closest('rt, .tsuzuri-en')) continue
       for (let i = 0; i < n.data.length && out.length < max; i++) {
-        if (!/[぀-ヿ一-鿿]/.test(n.data[i])) continue
+        if (!/[぀-ヺー-ヿ一-鿿]/.test(n.data[i])) continue // word characters (not ・)
         r.setStart(n, i), r.setEnd(n, i + 1)
         const b = r.getBoundingClientRect()
         const [sx, sy] = [fr.left + b.left + b.width / 2, fr.top + b.top + b.height / 2]
