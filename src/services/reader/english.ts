@@ -20,10 +20,6 @@ export class EnglishState {
     this.#onEnglish = onEnglish
   }
 
-  get has(): boolean {
-    return this.#has
-  }
-
   /** The English the card shows for `node`'s unit: only while show-all is off. */
   englishFor(node: Node | null | undefined): Element | null {
     return this.#has && !this.#showAll ? unitEnglish(node) : null
@@ -35,7 +31,7 @@ export class EnglishState {
     this.#onEnglish()
   }
 
-  /** At open: package metadata, so `has` is known even on an untranslated cover. */
+  /** At open: package metadata, so English is known even on an untranslated cover. */
   detect(): void {
     if (packageHasEnglish(this.#view.book?.resources?.opf)) this.#mark()
   }

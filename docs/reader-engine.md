@@ -19,7 +19,7 @@ selection, highlights, 縦書き layout, English. Read before touching `src/vend
 | `services/chapters.ts`, `services/cfi.ts` | Pure TOC helpers (`chapterStarts`, `chapterAt`); CFI helpers (`nearestFirst`, `cfiWithinPage`, `byReadingOrder`) |
 | `services/translation.ts` | `.tsuzuri-en` and selection helpers (`unitEnglish`, `clampOutOfEnglish`, `normalizeTextRange`, `selectionText`, `frameRectToTop`, `packageHasEnglish`, …) (§4a, §10) |
 | `lib/util/chromeBand.ts`, `lib/util/anchoredPosition.ts` | Edge-band test (§8); card / toolbar placement (§11) |
-| `vendor/foliate-js/` | `view.js` (`<foliate-view>`), `paginator.js`, `overlayer.js` (SVG highlights), `epubcfi.js` |
+| `vendor/foliate-js/` | `view.js` (`<foliate-view>`, `makeBook`), `paginator.js`, `epub.js` (loader, content sandbox), `overlayer.js` (SVG highlights), `epubcfi.js` |
 
 ---
 
@@ -32,19 +32,21 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 
 | # | File | Patch |
 | --- | --- | --- |
-| 1 | `view.js` | PDF.js and the PDF branch of `makeBook` removed (`isPDF` is dead code). Not marked in the source. |
-| 2 | `paginator.js` `#onTouchMove` / `#onTouchEnd` | foliate's touch turn disabled: `preventDefault()` kept (blocks native scroll and Safari's edge back-swipe), `scrollBy` and the velocity snap dropped. Our swipe (§7, `reader/gestures.ts`) is the only turn input. |
-| 3 | `paginator.js` `#turnPage`, `#scrollNext`/`#scrollPrev` | Resolves as soon as the turn lands (no `wait(100)`; `reader/turns.ts` serialises turns; assumes `animated` off), and a crossing loads the next section without scrolling onto the blank sentinel page. |
-| 4 | `paginator.js` `View#render`, `Paginator#render`, resize | Bail while the iframe has no `documentElement`/`body` (a resize mid-swap threw `createTreeWalker(null)`). |
-| 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter rejects `.tsuzuri-en`, so CFIs equal the untranslated book's; boundaries inside English move out of it (`.tsuzuri-ja` books stay unfiltered). Tested in `translation.test.ts`. |
+| 1 | `view.js` | PDF.js and the PDF branch of `makeBook` removed. Not marked in the source. |
+| 2 | `paginator.js` `#onTouchMove` / `#onTouchEnd` | foliate's touch turn disabled: `preventDefault()` kept (blocks native scroll and Safari's edge back-swipe), `scrollBy`, the velocity snap and the position/velocity tracking behind it dropped (`#touchState` keeps only `pinched`). Our swipe (§7, `reader/gestures.ts`) is the only turn input. |
+| 3 | `paginator.js` `#turnPage`, `#scrollNext`/`#scrollPrev` | Resolves as soon as the turn lands (no `wait(100)`; `reader/turns.ts` serialises turns; assumes `animated` off), and a crossing (`page <= 0` / `page >= pages - 1`) loads the next section without scrolling onto the blank sentinel page. `ReaderController#edge` mirrors these thresholds (§2). |
+| 4 | `paginator.js` `View#load`, `View#render`, `Paginator#render`, `#afterScroll`, `#display`, `#turnPage`, the colour-scheme listener | A body-less document never throws or wedges turns. `View#load` reads direction, background, the content range and the resize target from `contentRoot(doc)` (`body ?? documentElement`) and rejects instead of hanging if its load handler throws; `#turnPage` releases `#locked` in a `finally`. Render, relocate, scroll and background updates bail while the iframe has no `body` (a resize mid-swap threw `createTreeWalker(null)`), so a body-less page is blank but the reader turns past it. Lock release and `contentRoot` pinned by `paginator.test.ts`. |
+| 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter rejects `.tsuzuri-en`, so CFIs equal the untranslated book's; boundaries inside English move out of it (`.tsuzuri-ja` books stay unfiltered). A range wholly inside one English element (a page of only English, a collapsed point) is one point at the end of the text before it, so resume lands at worst a page early and never skips the English. Tested in `translation.test.ts`. |
 | 6 | `paginator.js` | Lifecycle: `#destroyed` flag first in `destroy()`, observers disconnected, late `fonts.ready` / observer / load callbacks bail (a section loaded for a torn-down reader is unloaded), the overlayer is disposed. `#display` no longer re-assigns `#view` (`#createView` did). A site needing (4) and (6) has one guard tagged `(4)(6)`. |
 | 7 | `paginator.js` `setImageSize` | Horizontal image `max-height` is the inset layout height (no second margin subtraction). Image-only pages zero their wrappers' margins (`styles.ts`) so the image can't overflow onto a blank page. |
 | 8 | `paginator.js` container query | Portrait or under 820 px wide gets one column; vertical text never stacks two tiers (`.vertical` sets spread 1; upstream's portrait `.vertical` override is dropped). |
-| 9 | `view.js` relocate | `fraction` is the page **start** (progress, shelf ring). |
+| 9 | `view.js` `#onRelocate` | `fraction` is the page **start** (progress, shelf ring); the paginator's `size` is ignored. |
 | 10 | `overlayer.js` `redraw` | Chunked, 24 per task (a sync redraw of ~1,000 highlights blocked a turn); elements may be null mid-sweep. |
 | 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); the only element rects kept are inline-sized `img`/`svg` (gaiji: not `display:block`, at most 2 line-heights); `hitTest` uses the same rects. |
 | 12 | `paginator.js` `#display` | A rejected section load (resolved as `{}`) keeps the current section instead of setting `#index` to `undefined`. |
-| 13 | `epub.js` `Loader#loadItem` / `#loadReplaced` (`routeType`, `inertType`, `sandboxContent`) | Book scripts can't run: content docs are same-origin blobs (full access to the app's storage) and the iframe keeps `allow-scripts`. (X)HTML gets a CSP `<meta>` first in `<head>` (no script/object/frame; only `blob:`/`data:` subresources, so no network; inline styles allowed for our injected CSS); `<script>` elements are removed everywhere (one before `<head>` would precede the meta). SVG spine docs ignore a meta CSP, so their `on*` / `javascript:` attributes, absolute `http(s)://` `href`/`src` and `iframe`/`object`/`embed` are stripped too (a remote CSS `url()` inside an SVG can still fetch: a privacy leak, not script). XSLT `xml-stylesheet` instructions are dropped. Routing is by the bare lower-cased type (`routeType`): a `;charset` parameter or any other `*/xml` / `*+xml` (e.g. `application/xml`) still takes the sanitised path, parsed as XHTML; any blob that skips it (a circular reference, an empty type) and could render as a document gets `text/plain` (`inertType`). Pinned by `epub.test.ts`. |
+| 13 | `epub.js` `Loader#loadItem` / `#loadReplaced` (`routeType`, `inertType`, `isCssStylesheetPI`, `dropStylesheetPIs`, `sandboxContent`) | Book scripts can't run: content docs are same-origin blobs (full access to the app's storage) and the iframe keeps `allow-scripts`. Every document served is (X)HTML with a CSP `<meta>` first in its XHTML `<head>`: no script/object/frame, only `blob:`/`data:` subresources (nothing is fetched from the network; inline styles allowed for our injected CSS). Navigation isn't covered by the CSP: links go through `#handleLinks`, a `<form>` can't submit (the sandbox lacks `allow-forms`) and `<meta http-equiv=refresh>` is removed. `<script>` elements are removed everywhere (one before `<head>` would precede the meta). Every `xml-stylesheet` instruction whose single `type` isn't `text/css` (XSLT under any type, or none) is removed before its href is loaded, and again in `sandboxContent`. A **spine** SVG is wrapped in a CSP'd XHTML page (`<html><head><meta/></head><body><svg/></body></html>`; a meta CSP inside SVG is ignored, and the page gets a body); an XHTML / `*xml` document whose root isn't XHTML `<html>` (SVG, MathML, a foreign namespace, where a meta would be no CSP) is served as `text/plain`. An SVG loaded as a resource (`<img>`, CSS image: image mode, no script) loses `on*` attributes, any value containing `javascript:` once whitespace/control characters are removed, absolute `//` `href`/`src`, and `iframe`/`object`/`embed`. Routing is by the bare lower-cased type (`routeType`): a `;charset` parameter or any other `*/xml` / `*+xml` (e.g. `application/xml`) still takes the sanitised path, parsed as XHTML; any blob that skips it (a circular reference, an empty type) and could render as a document gets `text/plain` (`inertType`). Pinned by `epub.test.ts` (routing, inert types, the stylesheet predicate, CSP placement, script/refresh removal, foreign roots, the SVG wrap and resource stripping, and an XSLT href never loaded through `EPUB` section loading). |
+| 14 | `view.js` `makeBook` | EPUB only: a zip or an unpacked directory goes to `epub.js`; anything else (MOBI/AZW3 even when named `.epub`, FB2, …) throws `UnsupportedTypeError('Not an EPUB')`, so no other format's loader can bypass patch 13. The CBZ/FB2/MOBI branches and `mobi.js`, `fb2.js`, `comic-book.js`, `vendor/fflate.js` are deleted. Pinned by `view.test.ts`. |
+| 15 | `view.js` `#createOverlayer` | No click → `hitTest` → `show-annotation` per tap (nothing listens; the app hit-tests itself in `highlightAt`). |
 
 ---
 
@@ -65,6 +67,8 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 The paginator (`view.renderer`) is used only via `setStyles(css)`, layout attributes (§5a;
 never `flow`), `atStart`/`atEnd`, `scrollToAnchor` and `getContents()` →
 `[{index, doc, overlayer}]`. Search, TTS, media overlays, `select`, `showAnnotation` are unused.
+`ReaderController#edge` reads `page`/`pages` to predict an edge or a section crossing
+(`page <= 1` / `page >= pages - 2`); it must stay in step with patch 3's crossing thresholds.
 
 ### Events (`#wireView`, once in `open()`)
 
@@ -73,7 +77,7 @@ Listeners sit on the host element on `#ac` (aborted by `destroy()`).
 | Event | Handler |
 | --- | --- |
 | `relocate` | A collapsed range (a re-anchor mid-crossing) is dropped; `atEnd` → fraction 1; an identical cfi+fraction (2–3 per relayout) is deduped; then `onRelocate({cfi, fraction, tocItem})`. No `reason`: intent comes from the gesture side (`onTurn`, jumps). |
-| `load` `{doc, index}` | Record `doc → index`; `EnglishState.onLoad`; `#applyIntendedWritingMode` (§5c); mark image-only pages (`data-tsz-imageonly`, horizontal); `#applyPageProgression` (§5b); re-run `applyLayout` if the axis changed; iframe `tabIndex = -1` (keys are forwarded); `attachDocument`; `onLoad`. |
+| `load` `{doc, index}` | Record `doc → index`; `EnglishState.onLoad`; `#applyIntendedWritingMode` (§5c); mark image-only pages (`data-tsz-imageonly`, horizontal); `#applyPageProgression` (§5b); re-run `#applyLayout` if the axis changed; iframe `tabIndex = -1` (keys are forwarded); `#attachDocument`. |
 | `create-overlay` `{index}` | `HighlightPainter.drawSections` (§9). The opening section paints this way too. |
 | `draw-annotation` | `Overlayer.highlight` in `HIGHLIGHT_HEX` (English excluded by patch 11). The only place a highlight is painted. |
 | `link` / `external-link` | `onLink` (an internal jump: bars and overlays close); `onExternalLink(href)` (foliate's `window.open` cancelled; a toast offers **Open**). |
@@ -83,13 +87,11 @@ Listeners sit on the host element on `#ac` (aborted by `destroy()`).
 ## 3. `ReaderController`
 
 `new ReaderController(container, settings, callbacks)` appends a full-size `<foliate-view>`;
-nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`, `hasEnglish`,
-`turning`. The module also exports `prefetchEngine()` (imports foliate's zip/epub/paginator chunks in parallel at Reader mount).
+nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`, `turning`. The module also exports `prefetchEngine()` (imports foliate's zip/epub/paginator chunks in parallel at Reader mount).
 
 | Method | Behaviour |
 | --- | --- |
-| `applyAppearance(s)` | `EnglishState.setShowAll` → `renderer.setStyles(appearanceCSS(…))` → `keepPage` (§4, §4a). |
-| `applyLayout(s)` | `layoutFor` attributes, changed ones only (§5a). |
+| `applyAppearance(s)` | `EnglishState.setShowAll` → the private `#applyLayout` (`layoutFor` attributes, changed ones only; §5a) → `renderer.setStyles(appearanceCSS(…))` → `keepPage` (§4, §4a). |
 | `goLeft()` / `goRight()` / `goForward()` / `goBackward()` | `onTurn`, then `PageTurner.turn` (§6); forward/backward map reading order onto left/right. |
 | `goTo(target)` / `goToFraction(f)` | Latest target wins (a pending turn is dropped); not animated. |
 | `highlightAt(doc, x, y)` | The saved highlight under an iframe-local point (`overlayer.hitTest`) → `{cfi, range}` or `null`. |
@@ -101,7 +103,7 @@ nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`
 | `addHighlight` / `removeHighlight` / `setHighlights` | Render state only (§9). Seed with `setHighlights` before `open()`. |
 | `destroy()` | Idempotent and safe mid-open: aborts all listeners, cancels the sweep and turns, `view.close()` + `book.destroy()`; no callback fires afterwards. |
 
-`ReaderCallbacks`: `onRelocate`, `onLoad`, `onTap(TapInfo)`, `onTurn`, `onSelection`,
+`ReaderCallbacks`: `onRelocate`, `onTap(TapInfo)`, `onTurn`, `onSelection`,
 `onSelectionCleared`, `onKey`, `onEnglish`, `onLink`, `onExternalLink`, `dismissOverlay` (true
 if an overlay was open: the wheel stroke only dismisses). `TapInfo = {doc | null, ix, iy, px,
 py, pointerType}`: iframe-local coords for the caret APIs, top-window coords for the card and
@@ -124,8 +126,8 @@ read (palette, fonts, `data-theme`; tokens in [ui-and-design.md](ui-and-design.m
 
 - `html`: `background: --paper !important` (a transparent iframe root composites over a white
   canvas, light in dark mode); `color-scheme` from the resolved `data-theme` (the setting may
-  be `'auto'`); `font-size: fontScale%`; `writing-mode … !important` only for an explicit
-  `'vertical'`/`'horizontal'`.
+  be `'auto'`); `font-size: fontScale%`; an explicit `'vertical'`/`'horizontal'` adds
+  `html, body { writing-mode: … !important }` (body too: a book may set its own there).
 - `body`: `-webkit-touch-callout: none` (our toolbar replaces it) and `touch-action:
   manipulation` (also on `.reader`). iOS ignores `user-scalable`, and both our detector and
   foliate bail while `visualViewport.scale > 1.01`, so a stray double-tap zoom kills every tap
@@ -142,7 +144,7 @@ read (palette, fonts, `data-theme`; tokens in [ui-and-design.md](ui-and-design.m
 
 Bundled books carry English after each unit ([translation.md](translation.md)).
 
-- **Detection** (`hasEnglish`, `onEnglish` once): the package's `tsuzuri:translation` meta
+- **Detection** (`onEnglish`, once per book): the package's `tsuzuri:translation` meta
   (`packageHasEnglish` on `book.resources.opf`) at open; fallback for books built without it,
   a loaded section's `meta[name="tsuzuri-translated"]`. No spine scan.
 - **Show all** (`settings.showEnglish`, CSS only) is the only way English enters the page.
@@ -184,7 +186,7 @@ vertical:   inline 64em (column height cap), block VERTICAL_MAX_LINES (36) lines
 image-only: horizontal, uncapped (the image gets the page)
 ```
 
-`applyLayout` writes only changed attributes, `max-inline-size` last (its
+`#applyLayout` writes only changed attributes, `max-inline-size` last (its
 `attributeChangedCallback` renders); `margin` must be `px`, `gap` `%`.
 
 `#expectVertical()` pre-sets the axis before `init`: an explicit `writingMode` wins; on
@@ -320,8 +322,8 @@ headword's record is at another spot) / **Remove highlight**. Spelled from
 `positions`, never `range.toString()`.
 
 **Drawing.** `setHighlights` is called before `open()`, so the opening section draws its own
-share during `init` (no whole-book sweep); called later it redraws loaded sections. Unloaded
-sections draw on `create-overlay`. `drawSections(indices)` orders more than 24 highlights
+share during `init` (no whole-book sweep); it only seeds the set (after open, `addHighlight` /
+`removeHighlight` change it). Each later section draws on `create-overlay`. `drawSections(indices)` orders more than 24 highlights
 `nearestFirst(cfis, lastCFI)` (sorted into document order, then alternating outward from it) so the
 visible page paints first, then draws 24 per task so a swipe never waits; foliate's own
 redraw is chunked too (patch 10). A generation counter abandons an older sweep.
@@ -336,7 +338,9 @@ A 250 ms-debounced `selectionchange` per content document reports a non-empty `R
 **Highlight** (`cfiForSelection` → `addHighlight`; hidden when `selectionIsEnglish`) and
 **Copy**. `selectionText` drops furigana and English (shown or hidden), breaks lines at each
 `<br>` and block boundary, and collapses ASCII whitespace (dropped between CJK characters, so a
-hard-wrapped source line adds no space). A selection wholly inside English copies that English.
+hard-wrapped source line adds no space). A selection of only English (inside one span, or
+covering English and nothing else with an end just outside it) copies that English, and
+`selectionIsEnglish` is true for it (decided by content, not the common ancestor).
 
 ---
 
@@ -394,7 +398,7 @@ is fixed at `var(--app-height, 100dvh)` (not `inset: 0`; [storage-pwa-ios.md §6
 
 - Swipe and animation are both ours: setting `animated` gives a vertical slide (and patch 3
   assumes it off); un-patching foliate's touch turn gives double turns.
-- Never add a foliate `show-annotation` listener: highlight taps go through the one pipeline
-  (`highlightAt`).
+- Highlight taps go through the one pipeline (`highlightAt`); foliate no longer emits
+  `show-annotation` on a tap (patch 15), so don't listen for it.
 - Widening the glyph hit slack (`glyphSlack`, [japanese.md](japanese.md) §3) shrinks the blank
   space the band toggle needs; narrowing it makes text under the band un-lookupable.

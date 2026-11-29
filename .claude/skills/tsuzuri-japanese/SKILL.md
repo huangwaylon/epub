@@ -24,7 +24,7 @@ Read [`docs/japanese.md`](../../../docs/japanese.md) first (the reference); this
 | Conjugation not recognised | `candidatesFor` (deinflect itself is vendored GPL: don't edit) | `lookup.ts`, `deinflect.ts` |
 | Wrong words auto-saved / not saved, duplicates | `autoSaveable`, `grammar`/`phrase`, `#markMatch`, `savedRecord` | `vocab.ts`, `lookup.ts` `toEntry`, `defineCard.svelte.ts`, `stores/annotations.svelte.ts` |
 | Stale / slow answers, worker dies | worker lifecycle, `RESULT_CACHE` | `lookupClient.ts`, `lookup.worker.ts` |
-| Download / offline / "Preparing…" stuck | `downloadAndWarmDictionary`, `cacheIpadic`, `dict.ready` | `dictdb.ts`, `stores/dict.svelte.ts`, `DictProgress.svelte` |
+| Download / offline / "Preparing…" stuck | `downloadAndCacheDictionary`, `cacheIpadic`, `dict.ready` | `dictdb.ts`, `stores/dict.svelte.ts`, `DictProgress.svelte` |
 | Card content / states / pitch chip / action strip | `LookupOutcome` states, Translation + save | `src/lib/reader/DictionaryPopup.svelte`, `defineCard.svelte.ts`, `src/lib/util/pitch.ts` |
 | Tap routing, card placement, tint/highlight paint | reader | the **tsuzuri-reader** skill |
 
@@ -42,7 +42,8 @@ Read [`docs/japanese.md`](../../../docs/japanese.md) first (the reference); this
 - Keep in sync: `STAGED` (staging script) = `IPADIC_FILES` (`ipadic.ts`); `IPADIC_CACHE` =
   workbox `cacheName` (`kuromoji-ipadic-v2`, no `expiration`).
 - `downloadDictionary` is the only path to `updateWithRetry` (the UI calls
-  `downloadAndWarmDictionary`). `isDictReady()` never throws.
+  `downloadAndCacheDictionary`, which never warms the worker: the Reader's `$effect` does on
+  `dict.ready`). `isDictReady()` never throws.
 - `toNormalized` returns a tuple. Glosses are English only (`'en'`).
 - `deinflect.ts` stays verbatim; the app is GPL-3.0-or-later because of it.
 

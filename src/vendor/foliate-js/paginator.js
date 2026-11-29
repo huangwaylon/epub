@@ -175,19 +175,23 @@ const setSelectionTo = (target, collapse) => {
     }
 }
 
+// TSUZURI PATCH (4): a body-less document (e.g. a bare SVG resource) reads its root instead
+export const contentRoot = doc => doc.body ?? doc.documentElement
+
 const getDirection = doc => {
     const { defaultView } = doc
-    const { writingMode, direction } = defaultView.getComputedStyle(doc.body)
+    const body = contentRoot(doc) // TSUZURI PATCH (4)
+    const { writingMode, direction } = defaultView.getComputedStyle(body)
     const vertical = writingMode === 'vertical-rl'
         || writingMode === 'vertical-lr'
-    const rtl = doc.body.dir === 'rtl'
+    const rtl = body.dir === 'rtl'
         || direction === 'rtl'
         || doc.documentElement.dir === 'rtl'
     return { vertical, rtl }
 }
 
 const getBackground = doc => {
-    const bodyStyle = doc.defaultView.getComputedStyle(doc.body)
+    const bodyStyle = doc.defaultView.getComputedStyle(contentRoot(doc)) // TSUZURI PATCH (4)
     return bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
         && bodyStyle.backgroundImage === 'none'
         ? doc.defaultView.getComputedStyle(doc.documentElement).background
@@ -252,8 +256,10 @@ class View {
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        return new Promise(resolve => {
-            this.#iframe.addEventListener('load', () => {
+        // TSUZURI PATCH (4): settle even if the load handler throws, so a bad section
+        // can't leave #display (and the #turnPage lock) waiting forever.
+        return new Promise((resolve, reject) => {
+            this.#iframe.addEventListener('load', () => { try {
                 const doc = this.document
                 afterLoad?.(doc)
 
@@ -266,11 +272,11 @@ class View {
                 this.#vertical = vertical
                 this.#rtl = rtl
 
-                this.#contentRange.selectNodeContents(doc.body)
+                this.#contentRange.selectNodeContents(contentRoot(doc)) // TSUZURI PATCH (4)
                 const layout = beforeRender?.({ vertical, rtl, background })
                 this.#iframe.style.display = 'block'
                 this.render(layout)
-                this.#observer.observe(doc.body)
+                this.#observer.observe(contentRoot(doc)) // TSUZURI PATCH (4)
 
                 // the resize observer above doesn't work in Firefox
                 // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
@@ -278,7 +284,7 @@ class View {
                 doc.fonts.ready.then(() => this.expand())
 
                 resolve()
-            }, { once: true })
+            } catch (e) { reject(e) } }, { once: true })
             this.#iframe.src = src
         })
     }
@@ -835,13 +841,8 @@ export class Paginator extends HTMLElement {
             })
         })
     }
-    #onTouchStart(e) {
-        const touch = e.changedTouches[0]
-        this.#touchState = {
-            x: touch?.screenX, y: touch?.screenY,
-            t: e.timeStamp,
-            vx: 0, xy: 0,
-        }
+    #onTouchStart() {
+        this.#touchState = {} // TSUZURI PATCH (2): only `pinched` is kept (no velocity)
     }
     #onTouchMove(e) {
         const state = this.#touchState
@@ -853,19 +854,10 @@ export class Paginator extends HTMLElement {
             return
         }
         e.preventDefault()
-        const touch = e.changedTouches[0]
-        const x = touch.screenX, y = touch.screenY
-        const dx = state.x - x, dy = state.y - y
-        const dt = e.timeStamp - state.t
-        state.x = x
-        state.y = y
-        state.t = e.timeStamp
-        state.vx = dx / dt
-        state.vy = dy / dt
         this.#touchScrolled = true
         // TSUZURI PATCH (2): our swipe detector (src/services/reader/gestures.ts) turns pages.
         // Keep preventDefault() above (blocks native scroll / edge back-swipe); dropped
-        // upstream's `this.scrollBy(dx, dy)`.
+        // upstream's position / velocity tracking and `this.scrollBy(dx, dy)`.
     }
     #onTouchEnd() {
         this.#touchScrolled = false
@@ -1086,15 +1078,19 @@ export class Paginator extends HTMLElement {
     async #turnPage(dir, distance) {
         if (this.#locked) return
         this.#locked = true
-        const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
         // TSUZURI PATCH (3): upstream awaited `wait(100)`; reader/turns.ts serialises turns, so
         // release the lock as soon as the turn lands. Assumes `animated` stays off.
-        this.#locked = false
+        // TSUZURI PATCH (4): in `finally`, so a failed section load can't wedge every turn.
+        try {
+            const prev = dir === -1
+            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            if (shouldGo) await this.#goTo({
+                index: this.#adjacentIndex(dir),
+                anchor: prev ? () => 1 : () => 0,
+            })
+        } finally {
+            this.#locked = false
+        }
     }
     prev(distance) {
         return this.#turnPage(-1, distance)

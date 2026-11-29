@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeAll } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 // @ts-ignore — vendored JS module, no type declarations
@@ -8,13 +9,14 @@ import {
   englishAncestor,
   clampOutOfEnglish,
   selectionText,
+  selectionIsEnglish,
   packageHasEnglish,
   normalizeTextRange,
   frameRectToTop,
 } from './translation'
 
-// xmldom supplies the tree (childNodes, siblings, attributes); the node env lacks the
-// NodeFilter constants epubcfi.js reads, and xmldom has no Range, so both are faked.
+// xmldom supplies the tree (childNodes, siblings, attributes) and xmldom has no Range, so
+// it is faked; `selection end on a boundary` uses jsdom's own parser and Range.
 beforeAll(() => {
   ;(globalThis as any).NodeFilter ??= { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 }
 })
@@ -168,16 +170,19 @@ describe('CFIs ignore .tsuzuri-en (TSUZURI PATCH 5)', () => {
     expect(r.endOffset).toBe(r.startOffset + 1)
   })
 
-  it('a start (or point) inside English moves forward to the text after it', () => {
-    const inEn = CFI.fromRange(fakeRange(textStarting(translated, 'Rain'), 3))
-    expect(inEn).toBe(CFI.fromRange(fakeRange(textStarting(plain, '明日'), 0)))
+  it('a start inside English moves forward to the text after it', () => {
     const range = CFI.fromRange(fakeRange(textStarting(translated, 'Rain'), 3, textStarting(translated, '三つ目'), 2))
     expect(range).toBe(CFI.fromRange(fakeRange(textStarting(plain, '明日'), 0, textStarting(plain, '三つ目'), 2)))
   })
 
   it('a start in English ending its block moves into the next block', () => {
-    const inEn = CFI.fromRange(fakeRange(textStarting(translated, 'Sunny'), 0))
-    expect(inEn).toBe(CFI.fromRange(fakeRange(textStarting(plain, '三つ目'), 0)))
+    const range = CFI.fromRange(fakeRange(textStarting(translated, 'Sunny'), 0, textStarting(translated, '三つ目'), 2))
+    expect(range).toBe(CFI.fromRange(fakeRange(textStarting(plain, '三つ目'), 0, textStarting(plain, '三つ目'), 2)))
+  })
+
+  it('a point inside English moves back to the end of the text before it', () => {
+    const inEn = CFI.fromRange(fakeRange(textStarting(translated, 'Rain'), 3))
+    expect(inEn).toBe(CFI.fromRange(fakeRange(textStarting(plain, 'だ。'), 2)))
   })
 
   it('an end inside English moves back to the end of the text before it', () => {
@@ -188,13 +193,21 @@ describe('CFIs ignore .tsuzuri-en (TSUZURI PATCH 5)', () => {
   it('a start with no text after it falls back to the text before', () => {
     const d = withRanges(parse(`<p>最後。${EN(0, 'The end.')}</p>`))
     const p = withRanges(parse('<p>最後。</p>'))
-    expect(CFI.fromRange(fakeRange(textStarting(d, 'The'), 2))).toBe(CFI.fromRange(fakeRange(textStarting(p, '最後'), 3)))
+    const after = (doc: Document) => doc.getElementsByTagName('p')[0]
+    const range = (doc: Document, en: Node, o: number) => fakeRange(en, o, after(doc), after(doc).childNodes.length)
+    expect(CFI.fromRange(range(d, textStarting(d, 'The'), 2))).toBe(CFI.fromRange(fakeRange(textStarting(p, '最後'), 3, after(p), 1)))
   })
 
-  it('a range wholly inside one English is one point, not an inverted range', () => {
+  it('a point inside English with no text before it falls forward', () => {
+    const d = withRanges(parse(`<p>${EN(0, 'Title.')}</p><p>本文。</p>`))
+    const p = withRanges(parse('<p></p><p>本文。</p>'))
+    expect(CFI.fromRange(fakeRange(textStarting(d, 'Title'), 2))).toBe(CFI.fromRange(fakeRange(textStarting(p, '本文'), 0)))
+  })
+
+  it('a range wholly inside one English (an all-English page) is one point before it', () => {
     const en = textStarting(translated, 'Rain')
     const cfi = CFI.fromRange(fakeRange(en, 0, en, 4))
-    const at = CFI.fromRange(fakeRange(textStarting(plain, '明日'), 0))
+    const at = CFI.fromRange(fakeRange(textStarting(plain, 'だ。'), 2))
     const p = CFI.parse(cfi)
     expect(CFI.compare(CFI.collapse(p), at)).toBe(0)
     expect(CFI.compare(CFI.collapse(p, true), at)).toBe(0)
@@ -251,6 +264,39 @@ describe('selectionText', () => {
   it('copies English when the selection lies inside one translation', () => {
     const en = textStarting(parse(JA_EN), 'Rain')
     expect(selectionText(over(en.parentNode!, en))).toBe('Rain today.')
+  })
+
+  describe('selection end on a boundary (real Ranges)', () => {
+    const doc = new globalThis.DOMParser().parseFromString(wrap(JA_EN), 'application/xhtml+xml')
+    const range = (sc: Node, so: number, ec: Node, eo: number) => {
+      const r = doc.createRange()
+      r.setStart(sc, so)
+      r.setEnd(ec, eo)
+      return r
+    }
+    const sunny = textStarting(doc, 'Sunny')
+    const ashita = textStarting(doc, '明日')
+    const nextP = doc.getElementsByTagName('p')[1]
+
+    it('copies the English when the end lands at the start of the next block', () => {
+      const r = range(sunny, 0, nextP, 0)
+      expect(selectionText(r)).toBe('Sunny tomorrow too.')
+      expect(selectionIsEnglish(r)).toBe(true)
+    })
+    it('copies the English when the start lands at the end of the Japanese before it', () => {
+      const r = range(ashita, ashita.data.length, sunny, 5)
+      expect(selectionText(r)).toBe('Sunny')
+      expect(selectionIsEnglish(r)).toBe(true)
+    })
+    it('still drops English from a mixed selection', () => {
+      const r = range(ashita, 0, sunny, 5)
+      expect(selectionText(r)).toBe('明日も晴れ。')
+      expect(selectionIsEnglish(r)).toBe(false)
+    })
+    it('a selection inside one translation is English', () => {
+      expect(selectionIsEnglish(range(sunny, 1, sunny, 4))).toBe(true)
+      expect(selectionText(range(sunny, 0, sunny, 5))).toBe('Sunny')
+    })
   })
 })
 

@@ -142,11 +142,28 @@ const LINE_BLOCKS = new Set([
 /**
  * The text to copy / record for a selection: furigana (`rt`/`rp`) and English — shown or
  * hidden — dropped, a line break at each `<br>` and block boundary, ASCII whitespace
- * collapsed (dropped between CJK characters; U+3000 indents kept). A selection wholly
- * inside one translation copies that English.
+ * collapsed (dropped between CJK characters; U+3000 indents kept). A selection of only
+ * English (`selectionIsEnglish`) copies that English.
  */
 export function selectionText(range: Range): string {
-  const keepEnglish = !!englishAncestor(range.commonAncestorContainer)
+  const frag = range.cloneContents()
+  return fragmentText(frag, englishOnly(range, frag))
+}
+
+/** The selection is English only (nothing to highlight): it lies inside one translation,
+ *  or covers some and no other text (an end just outside the span, on a boundary of the
+ *  Japanese around it). */
+export function selectionIsEnglish(range: Range): boolean {
+  return englishOnly(range, range.cloneContents())
+}
+
+/** `frag` is `range.cloneContents()`. */
+const englishOnly = (range: Range, frag: Node): boolean =>
+  !!englishAncestor(range.commonAncestorContainer) || (containsEnglish(frag) && !fragmentText(frag, false))
+
+const containsEnglish = (n: Node): boolean => isEnglish(n) || Array.from(n.childNodes).some(containsEnglish)
+
+function fragmentText(frag: Node, keepEnglish: boolean): string {
   const out: string[] = []
   let lineStart = true // nothing yet, or a line break last
   let space = false // a collapsed space is pending
@@ -182,7 +199,7 @@ export function selectionText(range: Range): string {
       }
     }
   }
-  walk(range.cloneContents())
+  walk(frag)
   // Japanese has no word spaces: a hard-wrapped source newline between two CJK characters
   // collapses to nothing, not ' '.
   return out.join('').replace(CJK_GAP, '').replace(/^\n+|\n+$/g, '')
@@ -190,11 +207,6 @@ export function selectionText(range: Range): string {
 
 const CJK = '[\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\u3000-\\u303f\\uff00-\\uffef]'
 const CJK_GAP = new RegExp(`(?<=${CJK}) (?=${CJK})`, 'gu')
-
-/** The selection lies wholly inside one translation (nothing to highlight). */
-export function selectionIsEnglish(range: Range): boolean {
-  return !!englishAncestor(range.commonAncestorContainer)
-}
 
 /** Text nodes under `root` (inclusive) in document order, skipping furigana. */
 function textNodes(root: Node, out: Text[] = []): Text[] {

@@ -10,23 +10,6 @@ const isZip = async file => {
     return arr[0] === 0x50 && arr[1] === 0x4b && arr[2] === 0x03 && arr[3] === 0x04
 }
 
-const isPDF = async file => {
-    const arr = new Uint8Array(await file.slice(0, 5).arrayBuffer())
-    return arr[0] === 0x25
-        && arr[1] === 0x50 && arr[2] === 0x44 && arr[3] === 0x46
-        && arr[4] === 0x2d
-}
-
-const isCBZ = ({ name, type }) =>
-    type === 'application/vnd.comicbook+zip' || name.endsWith('.cbz')
-
-const isFB2 = ({ name, type }) =>
-    type === 'application/x-fictionbook+xml' || name.endsWith('.fb2')
-
-const isFBZ = ({ name, type }) =>
-    type === 'application/x-zip-compressed-fb2'
-    || name.endsWith('.fb2.zip') || name.endsWith('.fbz')
-
 const makeZipLoader = async file => {
     const { configure, ZipReader, BlobReader, TextWriter, BlobWriter } =
         await import('./vendor/zip.js')
@@ -76,46 +59,18 @@ const fetchFile = async url => {
     return new File([await res.blob()], new URL(res.url).pathname)
 }
 
+// TSUZURI PATCH (14): EPUB only. A MOBI/AZW3, FB2 or CBZ (even one named .epub) is
+// rejected instead of reaching a loader whose HTML skips PATCH 13's sandbox; mobi.js,
+// fb2.js, comic-book.js and vendor/fflate.js are deleted.
 export const makeBook = async file => {
     if (typeof file === 'string') file = await fetchFile(file)
-    let book
-    if (file.isDirectory) {
-        const loader = await makeDirectoryLoader(file)
-        const { EPUB } = await import('./epub.js')
-        book = await new EPUB(loader).init()
-    }
+    let loader
+    if (file.isDirectory) loader = await makeDirectoryLoader(file)
     else if (!file.size) throw new NotFoundError('File not found')
-    else if (await isZip(file)) {
-        const loader = await makeZipLoader(file)
-        if (isCBZ(file)) {
-            const { makeComicBook } = await import('./comic-book.js')
-            book = makeComicBook(loader, file)
-        }
-        else if (isFBZ(file)) {
-            const { makeFB2 } = await import('./fb2.js')
-            const { entries } = loader
-            const entry = entries.find(entry => entry.filename.endsWith('.fb2'))
-            const blob = await loader.loadBlob((entry ?? entries[0]).filename)
-            book = await makeFB2(blob)
-        }
-        else {
-            const { EPUB } = await import('./epub.js')
-            book = await new EPUB(loader).init()
-        }
-    }
-    else {
-        const { isMOBI, MOBI } = await import('./mobi.js')
-        if (await isMOBI(file)) {
-            const fflate = await import('./vendor/fflate.js')
-            book = await new MOBI({ unzlib: fflate.unzlibSync }).open(file)
-        }
-        else if (isFB2(file)) {
-            const { makeFB2 } = await import('./fb2.js')
-            book = await makeFB2(file)
-        }
-    }
-    if (!book) throw new UnsupportedTypeError('File type not supported')
-    return book
+    else if (await isZip(file)) loader = await makeZipLoader(file)
+    else throw new UnsupportedTypeError('Not an EPUB')
+    const { EPUB } = await import('./epub.js')
+    return new EPUB(loader).init()
 }
 
 class CursorAutohider {
@@ -322,8 +277,8 @@ export class View extends HTMLElement {
     #emit(name, detail, cancelable) {
         return this.dispatchEvent(new CustomEvent(name, { detail, cancelable }))
     }
-    #onRelocate({ reason, range, index, fraction, size }) {
-        // TSUZURI PATCH (9): report the fraction at the START of the page (no `size`);
+    #onRelocate({ reason, range, index, fraction }) {
+        // TSUZURI PATCH (9): report the fraction at the START of the page (`size` unused);
         // the app maps atEnd to 1.
         const progress = this.#sectionProgress?.getProgress(index, fraction) ?? {}
         const tocItem = this.#tocProgress?.getProgress(index, range)
@@ -402,13 +357,9 @@ export class View extends HTMLElement {
             .find(x => x.index === index && x.overlayer)
     }
     #createOverlayer({ doc, index }) {
+        // TSUZURI PATCH (15): no click → hitTest → `show-annotation` on every tap; nothing
+        // listens (the app hit-tests itself, ReaderController.highlightAt).
         const overlayer = new Overlayer()
-        doc.addEventListener('click', e => {
-            const [value, range] = overlayer.hitTest(e)
-            if (value && !value.startsWith(SEARCH_PREFIX)) {
-                this.#emit('show-annotation', { value, index, range })
-            }
-        }, false)
 
         const list = this.#searchResults.get(index)
         if (list) for (const item of list) this.addAnnotation(item)
