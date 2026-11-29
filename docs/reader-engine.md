@@ -6,18 +6,18 @@ selection, highlights, 縦書き layout, English. Read before touching `src/vend
 
 | File | Role |
 | --- | --- |
-| `services/reader/controller.ts` | `ReaderController`: wraps `<foliate-view>`; open / re-open, layout, appearance, event wiring (§2–5) |
-| `services/reader/gestures.ts` | `trackGestures` (swipe / tap state machine), `DocumentInput` (per-document gestures, keys, selection) (§7, §10) |
-| `services/reader/turns.ts` | `PageTurner`: push animation, end bounce, coalescing (§6) |
-| `services/reader/highlights.ts` | `HighlightPainter` (render set, chunked sweeps), `drawHighlight` (§9) |
+| `services/reader/controller.ts` | `ReaderController`: wraps `<foliate-view>`; open, layout, appearance, event wiring, `highlightAt` (§2–5) |
+| `services/reader/gestures.ts` | `swipeDir` (pure), `trackGestures` (swipe / tap), `createWheelAccumulator` + `trackWheel`, `attachDocument` (per-document gestures, keys, selection) (§7, §10) |
+| `services/reader/turns.ts` | `PageTurner`: commit-at-once turns, WAAPI push, end bounce, 1-pending queue (§6) |
+| `services/reader/highlights.ts` | `HighlightPainter` (render set, chunked sweeps) (§9) |
+| `services/reader/layout.ts` | `layoutFor(settings, screenMin, {vertical, imageOnly})` (pure) (§5a) |
 | `services/reader/english.ts` | `EnglishState`: detection, show-all, `keepPage` (§4a) |
 | `services/reader/styles.ts` | `appearanceCSS(settings, tokens)` (pure), `readThemeTokens`, `reducedMotion` (§4) |
-| `services/reader/timers.ts` | `Timers`: the controller's one keyed timeout set |
 | `services/reader/index.ts`, `types.ts` | Public API (`services/reader`) and shared types |
 | `lib/reader/Reader.svelte` | Reader screen; wires the controller to the UI (§8, §11) |
-| `lib/reader/defineCard.svelte.ts` | `createDefineCard`: the dictionary card's state machine (§8, §11) |
-| `services/chapters.ts`, `services/cfi.ts` | Pure TOC helpers (`buildChapterIndex`, `chapterAt`, `chapterOrder`); CFI helpers (`nearestFirst`, `cfiWithinPage`) |
-| `services/translation.ts` | `.tsuzuri-en` DOM helpers (`unitEnglish`, `clampOutOfEnglish`, `selectionText`, `rectsOutsideEnglish`, `packageHasEnglish`, …) (§4a, §10) |
+| `lib/reader/defineCard.svelte.ts` | `DefineSession`: the dictionary card's state (§8, §11) |
+| `services/chapters.ts`, `services/cfi.ts` | Pure TOC helpers (`chapterStarts`, `chapterAt`); CFI helpers (`nearestFirst`, `cfiWithinPage`, `byReadingOrder`) |
+| `services/translation.ts` | `.tsuzuri-en` and selection helpers (`unitEnglish`, `clampOutOfEnglish`, `normalizeTextRange`, `selectionText`, `frameRectToTop`, `packageHasEnglish`, …) (§4a, §10) |
 | `lib/util/chromeBand.ts`, `lib/util/anchoredPosition.ts` | Edge-band test (§8); card / toolbar placement (§11) |
 | `vendor/foliate-js/` | `view.js` (`<foliate-view>`), `paginator.js`, `overlayer.js` (SVG highlights), `epubcfi.js` |
 
@@ -32,11 +32,17 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 
 | # | File | Patch |
 | --- | --- | --- |
-| 1 | `view.js` | PDF.js and the PDF branch of `makeBook` removed (`vendor/` holds only `fflate.js`, `zip.js`; `isPDF` is dead code). Not marked in the source. |
-| 2 | `paginator.js` `#onTouchMove` / `#onTouchEnd` | foliate's touch turn disabled: `preventDefault()` kept (blocks native scroll and Safari's edge back-swipe), `scrollBy` and the velocity `snap()` dropped. Our swipe (§7) is the only turn input. `checkPointerSelection` (auto-turn while drag-selecting) is untouched. |
-| 3 | `paginator.js` `#turnPage` | Resolves immediately instead of `wait(100)` (which ran on every turn with `animated` off); after a section crossing `#locked` is released by a 100 ms timer. A full slide is longer than 100 ms; a TOC/scrubber `goTo` within 100 ms of a crossing is ignored, as upstream. |
-| 4 | `paginator.js` `View#render`, `Paginator#render` | Return early while the iframe has no `documentElement`/`body` (a resize during a section swap or teardown threw `el is null` / `createTreeWalker(null)`). |
-| 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter `tsuzuriFilter` rejects `.tsuzuri-en`, so CFIs (progress, highlights, bookmarks) equal the untranslated book's and survive translation edits. A boundary inside English moves out: a start (or collapsed point) to the first non-blank text after it, an end to the last text before it; each falls back to the other side, then to the element's position. A range wholly inside one element becomes a point. A document containing `.tsuzuri-ja` (an older build format whose saved CFIs counted the English) is left unfiltered. These are the only content-document CFI calls `view.js`/`epub.js` make. Tested in `translation.test.ts`. |
+| 1 | `view.js` | PDF.js and the PDF branch of `makeBook` removed (`isPDF` is dead code). Not marked in the source. |
+| 2 | `paginator.js` `#onTouchMove` / `#onTouchEnd` | foliate's touch turn disabled: `preventDefault()` kept (blocks native scroll and Safari's edge back-swipe), `scrollBy` and the velocity snap dropped. Our swipe (§7, `reader/gestures.ts`) is the only turn input. |
+| 3 | `paginator.js` `#turnPage`, `#scrollNext`/`#scrollPrev` | Resolves as soon as the turn lands (no `wait(100)`; `reader/turns.ts` serialises turns; assumes `animated` off), and a crossing loads the next section without scrolling onto the blank sentinel page. |
+| 4 | `paginator.js` `View#render`, `Paginator#render`, resize | Bail while the iframe has no `documentElement`/`body` (a resize mid-swap threw `createTreeWalker(null)`). |
+| 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter rejects `.tsuzuri-en`, so CFIs equal the untranslated book's; boundaries inside English move out of it (`.tsuzuri-ja` books stay unfiltered). Tested in `translation.test.ts`. |
+| 6 | `paginator.js` | Lifecycle: `#destroyed` flag first in `destroy()`, observers disconnected, late `fonts.ready` / observer / load callbacks bail, the overlayer is disposed. A site needing (4) and (6) has one guard tagged `(4)(6)`. |
+| 7 | `paginator.js` `setImageSize` | Image pages fill the inset layout box (no double margin). |
+| 8 | `paginator.js` container query | Narrow windows get one column; vertical text never stacks a spread. |
+| 9 | `view.js` relocate | `fraction` is the page **start** (progress, shelf ring). |
+| 10 | `overlayer.js` `redraw` | Chunked, 24 per task (a sync redraw of ~1,000 highlights blocked a turn); elements may be null mid-sweep. |
+| 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); `hitTest` uses the same rects. |
 
 ---
 
@@ -60,46 +66,50 @@ never `flow`), `atStart`/`atEnd`, `scrollToAnchor` and `getContents()` →
 
 ### Events (`#wireView`, once in `open()`)
 
-Listeners sit on the persistent host element (they survive a writing-mode re-open) on `#ac`.
+Listeners sit on the host element on `#ac` (aborted by `destroy()`).
 
 | Event | Handler |
 | --- | --- |
-| `relocate` | `lastCFI = cfi`; `onRelocate`. There is no `reason`: user intent comes from the gesture side (`onTurn`, jumps). |
-| `load` `{doc, index}` | Record `doc → index`; `#applyIntendedWritingMode` (§5c); re-run `applyLayout` if the body's writing mode differs; `#applyPageProgression` (§5b); `DocumentInput.attach(doc)`; `EnglishState.onLoad`; `onLoad`. |
+| `relocate` | A collapsed range (a re-anchor mid-crossing) is dropped; `atEnd` → fraction 1; an identical cfi+fraction (2–3 per relayout) is deduped; then `onRelocate({cfi, fraction, tocItem})`. No `reason`: intent comes from the gesture side (`onTurn`, jumps). |
+| `load` `{doc, index}` | Record `doc → index`; `EnglishState.onLoad`; `#applyIntendedWritingMode` (§5c); mark image-only pages (`data-tsz-imageonly`, horizontal); `#applyPageProgression` (§5b); re-run `applyLayout` if the axis changed; iframe `tabIndex = -1` (keys are forwarded); `attachDocument`; `onLoad`. |
 | `create-overlay` `{index}` | `HighlightPainter.drawSections` (§9). The opening section paints this way too. |
-| `draw-annotation` | `drawHighlight`: `Overlayer.highlight` in `HIGHLIGHT_HEX` over the rects outside visible English (§4a). The only place a highlight is painted. |
-| `show-annotation` | A real `click` hit a highlight → `onShowAnnotation` (§8). |
+| `draw-annotation` | `Overlayer.highlight` in `HIGHLIGHT_HEX` (English excluded by patch 11). The only place a highlight is painted. |
+| `link` / `external-link` | `onLink` (an internal jump: bars and overlays close); `onExternalLink(href)` (foliate's `window.open` cancelled; a toast offers **Open**). |
 
 ---
 
 ## 3. `ReaderController`
 
 `new ReaderController(container, settings, callbacks)` appends a full-size `<foliate-view>`;
-nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`, `hasEnglish`.
+nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`, `hasEnglish`,
+`turning`.
 
 | Method | Behaviour |
 | --- | --- |
-| `applyAppearance(s)` | `renderer.setStyles(appearanceCSS(s, readThemeTokens()))`, live-safe (§4); a show-all change re-anchors (§4a). |
-| `applyLayout(s)` | Paginator geometry from the viewport; idempotent (§5a). |
-| `reopenForWritingMode(file)` | Re-open at `lastCFI` (§5d). |
-| `goLeft()` / `goRight()` | `onTurn`, then an animated turn or end bounce (§6). `goForward`/`goBackward` map reading order onto them. |
-| `cfiForSelection(doc, range)` | CFI clamped out of English; `null` if unknown, empty or it throws. |
+| `applyAppearance(s)` | `EnglishState.setShowAll` → `renderer.setStyles(appearanceCSS(…))` → `keepPage` (§4, §4a). |
+| `applyLayout(s)` | `layoutFor` attributes, changed ones only (§5a). |
+| `goLeft()` / `goRight()` / `goForward()` / `goBackward()` | `onTurn`, then `PageTurner.turn` (§6); forward/backward map reading order onto left/right. |
+| `goTo(target)` / `goToFraction(f)` | Latest target wins (a pending turn is dropped); not animated. |
+| `highlightAt(doc, x, y)` | The saved highlight under an iframe-local point (`overlayer.hitTest`) → `{cfi, range}` or `null`. |
+| `englishFor(node)` | The unit's English for the card, only while show-all is off. |
+| `cfiForSelection(doc, range)` | `normalizeTextRange` → `clampOutOfEnglish` → `getCFI`; `null` if unknown or empty. |
+| `currentSnippet()` | The page's opening text (bookmark label). |
 | `addHighlight` / `removeHighlight` / `setHighlights` | Render state only (§9). Seed with `setHighlights` before `open()`. |
-| `destroy()` | Cancels sweep, coalesced turn and re-opens, aborts all listeners, clears `Timers`, `view.close()` + `book.destroy()` (revokes the Book's blob URLs). |
+| `destroy()` | Idempotent and safe mid-open: aborts all listeners, cancels the sweep and turns, `view.close()` + `book.destroy()`; no callback fires afterwards. |
 
 `ReaderCallbacks`: `onRelocate`, `onLoad`, `onTap(TapInfo)`, `onTurn`, `onSelection`,
-`onSelectionCleared`, `onShowAnnotation(value, range)`, `onKey`, `onEnglish`.
-`TapInfo = {doc | null, ix, iy, px, py}`: iframe-local coords for the caret APIs, top-window
-coords for the card and band; `doc` is `null` for a margin tap.
+`onSelectionCleared`, `onKey`, `onEnglish`, `onLink`, `onExternalLink`, `dismissOverlay` (true
+if an overlay was open: the wheel stroke only dismisses). `TapInfo = {doc | null, ix, iy, px,
+py, pointerType}`: iframe-local coords for the caret APIs, top-window coords for the card and
+band; `doc` is `null` for a margin tap.
 
-**`open()`:** `view.open` → `bookDir`, `#expectVertical()`, `EnglishState.detect()` →
-`#wireView()` → `applyAppearance` + `applyLayout` (before `init`, so the first paint is right)
-→ host gestures → `resize` on `window` and `visualViewport` → `view.init` → `#nudgeLayout()`.
-`#destroyed` is re-checked after every await; an `open()` resolving after `destroy()` closes
-the Book it made.
-
-Every timeout (resize debounce, nudge, turn fallback, highlight chunks, per-document selection
-debounce) lives in the one keyed `Timers` set: setting a key replaces it, `destroy()` clears all.
+**`open()`:** `view.open` → `#expectVertical()`, `#setBookDir()` (a forced writing mode
+decides it, else the spine; mirrored to `book.dir`, which foliate's `goLeft`/`goRight` read),
+`EnglishState.detect()` → `#wireView()` → appearance + layout (before `init`, so the first
+paint is right) → host gestures → `view.init`. An `open()` resolving after `destroy()` closes
+the Book it made. A writing-mode change is a **rebuild**: `Reader.svelte` destroys the
+controller and opens a new one at `lastCFI` (§11); foliate fixes axis and direction per
+section at load.
 
 ---
 
@@ -144,48 +154,36 @@ Bundled books carry English after each unit ([translation.md](translation.md)).
 - **Extraction** never reads English ([japanese.md](japanese.md) §3). **CFIs** ignore it
   (patch 5); `cfiForSelection` also clamps ends inside English to the Japanese
   (`clampOutOfEnglish`), so a highlight never spans into it.
-- **Highlights across units** draw `rectsOutsideEnglish(range, rects)` (rects inside a
-  displayed `.tsuzuri-en` the range crosses are dropped), re-evaluated on every redraw.
-  foliate's hit-test uses the full rects, so a click on that English reopens the highlight.
+- **Highlights across units** draw only text-node rects outside `.tsuzuri-en` (patch 11), and
+  `hitTest` uses the same rects, so a tap on English is blank.
+- **The card's unit mark:** while the Translation is open the unit's Japanese gets the CSS
+  Custom Highlight `tz-unit`, drawn as a `--unit-mark` underline (no wash).
 
 ---
 
 ## 5. Layout
 
-### 5a. `applyLayout`
+### 5a. `layoutFor` (`layout.ts`, pure)
+
+Layout comes from settings and the **short screen side** (`screenMin`, rotation-stable), not
+the viewport, so there is no resize handling: foliate's grid, container query and
+ResizeObserver handle rotation.
 
 ```ts
-const { w: vw, h: vh } = viewportSize()
-margin           = round(clamp(28, min(vw, vh) * 0.075, 80) * s.marginScale)  // px
-gap              = '6%'
-max-column-count = vw > vh && vw >= 820 ? 2 : 1       // spread only in wide landscape
-// horizontal: max-inline-size = 640 (line length), max-block-size = 880 (page height)
-// vertical:   max-inline-size = max(320, vh - 2*margin) (column height)
-//             max-block-size  = vw - 2*margin           (page width)
+margin = round(clamp(44, 0.06 * screenMin, 72) * marginScale)   // px
+gap    = clamp(3, 6 * marginScale, 12)                          // %
+horizontal: inline 40em, 2-up columns (the container query drops to 1 in portrait / narrow)
+vertical:   inline 64em (column height cap), block VERTICAL_MAX_LINES (36) lines, 1 column,
+            one centred page (no vertical spread, by design)
+image-only: horizontal, uncapped (the image gets the page)
 ```
 
-- **Idempotent.** Every observed-attribute write re-renders the paginator even when unchanged,
-  and iOS fires resize bursts on rotation, so `#lastLayout` bails when the geometry is
-  unchanged.
-- Only changed attributes are written; `max-inline-size` is written on every real change and
-  **last**, because its `attributeChangedCallback` calls `render()` (one relayout per change).
-- `margin` must be `px`, `gap` `%`.
-- `viewportSize()` prefers the visual viewport (lifted to the screen height on a cold
-  standalone launch), falling back to `window.inner*` while pinch-zoomed.
+`applyLayout` writes only changed attributes, `max-inline-size` last (its
+`attributeChangedCallback` renders); `margin` must be `px`, `gap` `%`.
 
-**Resize.** `#onResize` (150 ms debounce) runs on `window` and `visualViewport` resize (iOS
-reports the post-launch settle only on the latter); skipped while zoomed. `#nudgeLayout`
-re-runs `applyLayout` (a bare `render()` keeps stale caps) 250 ms after `init`, for a
-cold-launch viewport that settles after first paint.
-
-**Vertical column fill.** In landscape foliate's `.vertical` container query makes
-`--_max-height = max-inline-size`, so deriving that cap from `vh` fills the column on first
-paint (a fixed cap left a dead band). Portrait has a residual band on iOS (open).
-
-**`#expectVertical()`** pre-sets `#vertical` before `init` so the pre-init `applyLayout`
-uses the right axis. An explicit `writingMode` wins; on `'auto'`, `book.dir === 'rtl'` plus a
-`ja*` language guesses vertical. `load` corrects a wrong guess from
-`getComputedStyle(body ?? html).writingMode`, the element foliate's `getDirection` reads.
+`#expectVertical()` pre-sets the axis before `init`: an explicit `writingMode` wins; on
+`'auto'`, an rtl spine plus a `ja*` language guesses vertical; `load` corrects it from
+`getComputedStyle(body ?? html).writingMode`.
 
 ### 5b. RTL page order with horizontal text — `#applyPageProgression`
 
@@ -204,18 +202,7 @@ root gets a prepended `<style data-tsuzuri="intended-wm">html{writing-mode:verti
 book's CSS and our `!important` override still win). Only that marker counts: guessing from
 `lang` or an rtl spine would flip horizontal RTL-bound books (§5b). Idempotent.
 
-### 5d. Writing-mode changes — `reopenForWritingMode`
-
-The paginator fixes axis and direction per section at load and doesn't re-derive them on a
-style swap, so a writing-mode change re-opens at `lastCFI`. `#reopen` cancels the nudge,
-sweep, coalesced turn and every document's listeners, then `#closeBook()` (`view.close()` +
-`book.destroy()`: foliate's `open()` appends a new paginator without removing the old, and
-the Book holds a blob URL per resource), `view.open`, recompute `bookDir`/`#vertical`,
-**clear `#lastLayout`** (the new paginator has default attributes), appearance + layout,
-`init`, nudge. Calls chain on `#reopenChain`; one superseded (`#reopenGen`) before it starts is
-skipped. Don't call `view.open` elsewhere.
-
-### 5e. Paginator internals
+### 5d. Paginator internals
 
 - Content is in an iframe with `sandbox="allow-same-origin allow-scripts"` (both needed for
   events in WebKit) inside a **closed** shadow root; the console's sandbox-escape warning is
@@ -228,99 +215,85 @@ skipped. Don't call `view.open` elsewhere.
 
 ## 6. Page turns — `PageTurner` (`turns.ts`)
 
-foliate's `animated` turn slides vertically for 縦書き, so `animated` stays off and the whole
-`<foliate-view>` is animated horizontally by us.
-
-1. **Coalescing:** while `#turning`, a request only overwrites `#pendingDir`; the latest runs
-   when the current turn ends (`cancelPending()` on re-open / destroy).
-2. **End of book:** `#atEdge(dir)` (`renderer.atEnd` forward, `atStart` backward; forward is
-   `goLeft` in rtl) → bounce `BOUNCE_PX` toward the finger, back over 1.4× `BOUNCE_MS`.
-3. **Push:** drift `TURN_SHIFT_PX` the way the content moves while fading out; jump; place the
-   new page on the opposite side and flush with transitions off (`void el.offsetWidth`, or it
-   animates in from the exit side); drift to rest while fading in. Reduced motion: cross-fade
-   only.
-
-`#transition` resolves on `transitionend` of `opacity` (a zero-shift turn has no transform
-change) or an `ms + 120` fallback. Jumps (`goTo`, `goToFraction`) are not animated.
+foliate's `animated` turn slides vertically for 縦書き, so `animated` stays off. A turn
+**commits at once** (the instant `goLeft`/`goRight`), then a WAAPI push plays on the
+`<foliate-view>` (`TURN_SHIFT_PX` 28, `TURN_MS` 180; reduced motion: a short fade); the next
+turn cancels it, so nothing awaits the animation and no inline transform remains. While a turn
+runs, a request becomes the **one pending turn** (latest wins). At the first/last page: an end
+bounce (`BOUNCE_MS` 260). A jump foliate dropped (no relocate) isn't animated.
 
 ---
 
-## 7. Gestures — `trackGestures` (`gestures.ts`)
+## 7. Gestures — `gestures.ts`
 
-One pointer state machine, `trackGestures(target, {onTap, onSwipe, shouldIgnoreUp?,
-canSwipeEarly?}, signal)`, attached twice:
-
-- **`DocumentInput.attach(doc)`** per content document (gestures, `keydown` → `onKey`,
-  `selectionchange`). A per-document `AbortController`, because an abort signal keeps its
-  target alive and book-long registration would pin every section's DOM. Attaching aborts the
-  controller for the same `doc` and any whose `defaultView` is `null`.
-- **Host** (`<foliate-view>`, on `#ac`): margin events bubble out of the shadow DOM (iframe
-  events don't, so nothing is handled twice). Margin taps carry `doc: null`; a synthetic host
-  gesture must be dispatched on the host element.
+`trackGestures(target, {turn, crosses, onTap, shouldIgnoreUp?, canSwipeEarly?}, signal)` is
+attached to each content document (`attachDocument`, with its own `AbortController`: an abort
+signal keeps its target alive) and to the host (margins; iframe events don't bubble out, so
+nothing is handled twice; a synthetic margin gesture is dispatched on the host).
 
 | Constant | Value |
 | --- | --- |
-| `TAP_MOVE_TOLERANCE` | 16 px |
-| `TAP_MAX_MS` | 700 ms (an aimed tap at a 16px glyph is slow; a long-press becomes a selection anyway) |
+| `TAP_MOVE_TOLERANCE` / `TAP_MAX_MS` | 16 px / 700 ms |
 | `SWIPE_MIN_DISTANCE` / `SWIPE_DECIDE_MS` | 45 px / 500 ms |
-| `SELECTION_DEBOUNCE_MS` | 250 ms |
-| `TURN_OUT_MS` / `TURN_IN_MS` / `TURN_SHIFT_PX` | 90 ms / 170 ms / 36 px |
-| `BOUNCE_PX` / `BOUNCE_MS` | 28 px / 110 ms |
+| `FLICK_MIN_DISTANCE` / `FLICK_MIN_VELOCITY` / `AXIS_RATIO` | 24 px / 0.4 px/ms / 1.2 |
 | `HIGHLIGHT_DRAW_CHUNK` | 24 |
 
-**Pointer rules.** A non-primary `pointerdown` sets `multi`.
-
-- `pointermove`: non-primary pointers are ignored (they'd be measured against the first
-  finger). Travel over the tolerance sets `moved`. **Early swipe:** touch only, no `multi`,
-  `|dx| ≥ 45`, `|dx| > |dy|`, within `SWIPE_DECIDE_MS`, not zoomed, and `canSwipeEarly()`
-  (content docs: no live selection, the finger may be on a handle) → turn now and consume the
-  gesture. Mouse/pen never decide early (a mouse drag is a drag-select).
-- `pointercancel` (primary only) ends the gesture without a tap.
-- `pointerup`: return if non-primary (checked before consuming `active`, so a second finger
-  lifting doesn't end the gesture), inactive, `shouldIgnoreUp(e)`, or zoomed. Then a
-  horizontal `|dx| ≥ 45` swipes (drag left → `goRight`, right → `goLeft`; correct in every
-  direction), else `!moved` within `TAP_MAX_MS` → `onTap`.
-- `shouldIgnoreUp` (content docs) is true only for a press inside the live selection's rects;
-  otherwise it clears the selection and lets the tap through (WebKit collapses a selection
-  only after our `pointerup`, so bailing on any selection would swallow the dismissing tap).
-
----
-
-## 8. Tap routing & keyboard (`Reader.svelte`, `defineCard.svelte.ts`)
-
-`onTap(info)`, in order:
-
-1. **Card open → dismiss** (`closeOverlays()`) wherever the tap lands; stamps `tapDismissedAt`.
-2. **Glyph → define.** `card.tryDefine(info)`: `extractTextAt` returns `null` unless the point
-   resolves to a word character ([japanese.md](japanese.md) §3). On a hit: open the card,
-   stamp `tapDefinedAt`/`tapDefinedKey`, hide the chrome. Wins inside the edge band, which
-   overlaps the first/last glyphs of every column (at 1194×834: a 100px band vs a 63px
-   margin). English is never a glyph, so a tap on it falls through as blank.
-3. **Blank tap in the edge band → toggle chrome**: `inChromeToggleBand(py, viewportSize().h)`,
-   band = `clamp(80, 0.12·vh, 160)`. The only way a tap shows the bars.
-4. **Blank tap elsewhere → hide the chrome** if visible.
-
-Visible bars cover the bands, so a tap on a bar's empty area hides them
-(`dismissChromeFromBar`, ignoring buttons). While hidden, `.page-pct` shows the reading %.
-
-**`show-annotation` de-conflict.** foliate's hit-test is a real `click` on the same gesture
-as our tap, which runs first and is never delayed. `card.showAnnotation`:
-
-- within 500 ms of `tapDismissedAt` → stand down;
-- within 500 ms of `tapDefinedAt` → keep the tap's lookup, but if the card is still that
-  tap's and has no CFI yet, adopt the clicked highlight (CFI, stored word,
-  `highlighted`), so **Remove highlight** removes what was tapped (e.g. an enclosing phrase);
-- otherwise reopen the card for the highlight: word = the stored record's `text`, else
-  `range.toString()`; anchor = the range's rect.
-
-**Keyboard** (`onKey`, window + forwarded from content docs): ←/→ turn, Space/Shift-Space
-forward/back, `e` show-all English (book has English), `t` the open card's Translation,
-Escape closes the card/toolbar, else the chrome. Ignored before ready, with a modifier, while
-a sheet is open, in a field or `[role="slider"]`, and Space on a focused button.
-
-Overlays close on every turn, jump, scrubber seek, show-all change and writing-mode re-open.
+- Distances use **`screenX/Y`** (the iframe moves under the finger on a turn). `swipeDir`
+  is pure and tested.
+- **Touch:** decided on move at 45 px within 500 ms (a slower press may be an iOS long-press
+  selection, so it waits for the lift, where a flick also counts). A turn that **leaves the
+  section** commits on the lift instead (swapping the iframe under a live touch kills
+  Chromium's touch stream) and is cancelled if the finger pulls back by 45 px.
+- **Mouse:** never swipes (a drag selects); a content `mousedown` with `detail > 1` is
+  cancelled, so a double-click doesn't select a word.
+- Non-primary pointers are ignored (`multi` blocks the early swipe); `pointercancel` ends the
+  gesture. `shouldIgnoreUp` is true only for a press inside the live selection.
+- **Wheel** (`createWheelAccumulator`, `trackWheel`): one turn per stroke (threshold 50 px;
+  then input is swallowed until 200 ms of quiet, an inertia tail); vertical = reading order,
+  horizontal like a finger. A stroke that would turn while an overlay is open only dismisses
+  it (`dismissOverlay`). Ctrl-wheel (pinch) is left alone.
 
 ---
+
+## 8. Tap routing, keys & the define session (`Reader.svelte`, `defineCard.svelte.ts`)
+
+**One tap pipeline** (`onTap`), in order:
+
+1. **An overlay is open → dismiss** (`dismissOverlay()`: card and selection toolbar), wherever
+   the tap lands — except a mouse press within 500 ms of a define (a double-click's second
+   press keeps the card).
+2. **Glyph → define.** `session.define(tap, hit?.cfi)`: `extractTextAt` returns `null` unless
+   the point resolves to a word character ([japanese.md](japanese.md) §3); `hit` =
+   `controller.highlightAt` (an enclosing highlight stays removable on a miss). Wins inside
+   the edge band, which overlaps each column's end glyphs. English is never a glyph.
+3. **A highlight with no glyph under it** → `session.showHighlight({cfi, range})` (stored
+   word, no furigana).
+4. **Blank tap in the edge band → toggle the bars** (`inChromeToggleBand`, 12% of height,
+   112–160 px). **Elsewhere → hide them**; a mouse click in a margin with the bars hidden turns
+   toward that half.
+
+`isGhostClick` (`onclickcapture` on `.reader`) swallows the browser's click for a routed tap
+and a click on a bar that appeared under the finger within 450 ms. A tap on a bar's empty area
+hides the bars.
+
+**Keys** (`onKey`, window + forwarded from content documents). With a card open: Esc closes;
+`t` toggles its Translation (no-op without one); `e` closes it and toggles show-all; Tab /
+Shift-Tab, bare modifiers and Cmd/Ctrl-C pass through (selected `.tr-text` copies); Cmd/Ctrl-Z
+undoes first; every other key only dismisses (`t`/`e` are handled before the "focus is in the
+card" early return). Otherwise: ←/→ turn that way, ↑/↓/PgUp/PgDn and Space/Shift-Space turn in
+reading order (a held key that dismissed doesn't turn on repeats), `e` toggles show-all (book
+has English), Esc dismisses or toggles the bars, Tab focuses the card or shows hidden bars.
+Ignored before ready, with a modifier, while a sheet is open (the page is `inert`), in a field.
+
+**`DefineSession`** (one keyed lookup at a time; `state` is the e2e view):
+`define`/`showHighlight` → `#show` (anchor, vertical, the unit's English) → `runLookup`:
+nothing while `!dict.ready` (`needsDownload`; an `$effect` re-runs it once ready) →
+`lookupOutcome(text, offset, ruby)`; a stale key is dropped. On a hit, `#markMatch`
+(synchronous): `rangeForSpan` → CFI → re-anchor to the word (`wordAnchor`: its box in the
+tapped column) → auto-save (§9). Translation: collapsed unless the previous card left the same
+unit open (a `WeakRef`) or there is no dictionary; `placed(room)` collapses it when the side
+room is under 220 px; `toggleTranslation`. `record` follows the store; `justSaved` makes
+removing this card's own save silent.
 
 ## 9. Highlights & CFI
 
@@ -329,24 +302,24 @@ Progress, highlights and bookmarks all anchor by CFI (stable across reflow). Ren
 `annotations` store's `items`, an immutable `$state.raw` array replaced on every change, with
 `byId` / `highlightsByCFI` maps rebuilt alongside.
 
-**One create/remove pair** in `Reader.svelte`: `addHighlight(cfi, text)` paints (unless
-already highlighted), then `addHighlightRecord` (deduped on CFI, in memory now, IndexedDB in
-the background); `removeHighlight(cfi)` removes every record at the CFI and unpaints. A panel
-delete unpaints only when no other record shares the CFI; the toast's Undo re-saves and
-repaints. `loadAnnotations` is generation-guarded.
+**One create/remove pair** in `Reader.svelte`: `addHighlight(cfi, text, headword?)` paints
+(unless already highlighted), then `addHighlightRecord` (deduped on CFI, in memory now,
+IndexedDB in the background); `removeHighlight(cfi)` removes every record at the CFI and
+unpaints. Every user removal goes through `onRemoveAnnotation`: removed now, one coalescing
+**Undo** toast (`showUndo` → `restoreAnnotations`, which repaints via `setHighlightPainter`).
 
-**Tap-to-define** (`highlightMatch`, synchronous so a newer tap's card can't be overwritten;
-only on a fresh tap with a match): `rangeForSpan` over the match → CFI → re-anchor the card to
-the word → `addHighlight` if `highlightLookups` (or already highlighted). The word is spelled
-from `positions`, never `range.toString()` ([japanese.md](japanese.md) §3).
+**Word records** (a highlight with `headword`): `#markMatch` saves the match when
+**Highlight looked-up words** is on, unless it is in a heading/TOC/link, inside a saved record
+(`savedRecord`), or `autoSaveable` rejects it ([japanese.md §8a](japanese.md)). The card's
+strip offers **Save word** / **Saved · Remove** / **Remove highlight**. Spelled from
+`positions`, never `range.toString()`.
 
 **Drawing.** `setHighlights` is called before `open()`, so the opening section draws its own
 share during `init` (no whole-book sweep); called later it redraws loaded sections. Unloaded
 sections draw on `create-overlay`. `drawSections(indices)` orders more than 24 highlights
 `nearestFirst(cfis, lastCFI)` (document order, binary search, alternate outward) so the
-visible page paints first, then draws 24 per `setTimeout(0)` task so a swipe never waits. A
-generation counter abandons an older sweep; a highlight may not be painted yet when
-`addHighlight` resolves.
+visible page paints first, then draws 24 per task so a swipe never waits; foliate's own
+redraw is chunked too (patch 10). A generation counter abandons an older sweep.
 
 ---
 
@@ -354,7 +327,8 @@ generation counter abandons an older sweep; a highlight may not be painted yet w
 
 A 250 ms-debounced `selectionchange` per content document reports a non-empty `Range` as
 `onSelection({doc, range, text, rect})`, else `onSelectionCleared`. `SelectionToolbar` offers
-**Highlight** (`cfiForSelection` → `addHighlight`) and **Copy**. `selectionText` serializes
+**Highlight** (`cfiForSelection` → `addHighlight`; hidden for an English-only selection,
+`canHighlight`) and **Copy**; it sits beside a 縦書き selection and below on touch. `selectionText` serializes
 the same way whatever the selection touches: furigana and English (shown or hidden) dropped,
 a line break at each `<br>` and block boundary, ASCII whitespace collapsed (and dropped
 between CJK characters, so a hard-wrapped source line adds no space). A selection wholly inside English copies it and hides
@@ -364,62 +338,43 @@ Highlight.
 
 ## 11. `Reader.svelte` wiring
 
-**Mount.** `prefetchEngine()` (foliate's `zip.js`/`epub.js`/`paginator.js`, else imported
-serially inside `view.open`) and a lookup warm-up → `Promise.all([getBookMeta, getBookFile,
-getProgress, loadAnnotations])` (no bytes → "please re-import") → `new ReaderController` →
-`setHighlights` → `open(file, progress?.cfi)` → TOC, `buildChapterIndex`, DEV hook.
-`destroyed` is re-checked after every await.
+**Mount.** `prefetchEngine()`, `getDb()` (publishes `dict.ready`), `setHighlightPainter` →
+`Promise.all([getBookMeta, getBookFile, loadProgress, loadAnnotations])` (no bytes → the
+`StateMessage` error with **Back to Library** / **Remove from Library**, `friendlyOpenError`)
+→ `start(file, cfi)`: `new ReaderController`, `setHighlights`, `open`, TOC, `chapterStarts`.
+`destroyed` and a generation int are re-checked after every await. A first-run hint toast
+(Tap/Click copy) shows once and closes when a card opens.
 
-**Progress.** `onRelocate` updates fraction, CFI, TOC id and label, and calls the 600 ms
-debounced `saveProgress` only once `userInteracted` (set by turns, jumps, seeks): startup
-relocations can report a bogus fraction. Flushed on `visibilitychange → hidden`, `pagehide`
-and destroy (iOS may kill a hidden PWA before the debounce fires).
+**Settings effects** (controls only call `updateSettings`): appearance keys →
+`applyAppearance`; `marginScale` → `applyLayout`; `writingMode` → `start()` again at
+`lastCFI` (the Display popover stays open, focus doesn't move, chapters rebuilt);
+`showEnglish` (skipping its mount run, not during a rebuild) → `dismissOverlay()`,
+`applyAppearance` (keeps the page), `maybeHintSideways`. The once-per-install sideways toast
+(`sidewaysHintShown`; on relocate, open and the show-all effect) offers **Use horizontal** =
+`updateSettings({writingMode: 'horizontal'})`, the same path as Display.
 
-**Bookmarks.** `isBookmarked` = some bookmark with `cfiWithinPage(bookmark, currentCFI)`
-(start-inclusive, end-exclusive). `toggleBookmark` removes every bookmark on the page, else
-saves one. The ribbon sits on the fore-edge corner (flipped for rtl).
+**English controls** (only when `hasEnglish`): the top-bar languages button (`aria-pressed`,
+accent tint; `.bar.top.three` widens the side tracks), `e`, Display → Translation.
 
-**Dictionary card** (`createDefineCard`; `card.state` drives `DictionaryPopup`). `openDefine`
-sets the anchor (tapped glyph, or the highlight's rect), keeps the previous `result` (dimmed)
-if already open, and runs the lookup: no dictionary → `needsDownload`; a stale `lastKey` is
-dropped; any error clears `loading`. After a download an `$effect` re-runs the pending lookup
-once `dict.state === 'ok'` (without waiting for the IPADIC warm); jpdict-idb reports 'ok' at
-~17% of the download, so `downloadDict` looks up once more when it ends.
+**Progress.** `onRelocate` updates fraction (finite only), CFI, TOC id and
+`sectionLabel = tocItem?.label ?? ''`, and once `userInteracted` (turns, jumps, seeks) writes
+progress per relocate (a debounced write is lost to a reload).
 
-**Translation section** (`state.translation` / `translationOpen`, from `englishFor` = the
-unit's English while show-all is off): collapsed by default; expanded if the previous card
-left the same unit's English open (a `WeakRef`, so no section is pinned) or when there is no
-dictionary yet (the translation leads, the download prompt shrinks). `t` toggles it. While
-open, the unit's Japanese (`unitStart(en)` → before `en`) is tinted with the CSS Custom
-Highlight `tz-unit` (`::highlight` in `appearanceCSS`): paint only, cleared on close or
-collapse, skipped where `CSS.highlights` is missing.
+**Bookmarks.** `isBookmarked` = some bookmark with `cfiWithinPage(bookmark, currentCFI)`;
+`toggleBookmark` removes every bookmark on the page (undoable), else saves one labelled with
+`currentSnippet()`. The ribbon sits on the fore-edge corner (`controller.bookDir`).
 
-**Card placement.** `placeNearWord(anchor, w, h, vertical, {gap: 16, margin: 12, prefer})`:
-horizontal text above/below the word; 縦書き beside the column (left, else right, else
-above/below). The card never covers the word, keeps the side it opened on, and its
-max-height is capped to the room on that side (definition and Translation each scroll).
-Width 340px; ≤480px full width minus 12px gaps; ≥1024px 360px. `placeAnchored` (toolbar) centres,
-prefers above, flips below, clamps inside the cached `--safe-*` insets.
+**Card placement** (`DictionaryPopup`, `placeNearWord`): horizontal text below the word; 縦書き
+beside the column (left over the upcoming columns, then right, then capped above/below). The
+side sticks while the card grows, its height capped to that side's room, so it never covers the
+word; phone-portrait 縦書き sits 16 px from the word.
 
-**English controls** (only when `hasEnglish`): a top-bar toggle (`languages` icon), `e`, and
-Display → Translation, all via `onSettingChange('english')` (close overlays,
-`applyAppearance`, then a once-per-install toast offering 横書き when show-all English runs
-sideways in an `'auto'` vertical book; `sidewaysHintShown`).
-
-**Settings & theme.** `onSettingChange(kind)`: `'appearance'` → `applyAppearance`; `'layout'`
-→ `applyLayout`; `'writingmode'` → close overlays + `reopenForWritingMode`. An `$effect`
-re-applies appearance when `appearance.resolved` changes under `'auto'` (`appliedTheme`
-prevents a double apply).
-
-**Lookup worker** lifecycle (dispose after 60 s hidden, ping on show): [japanese.md](japanese.md) §6.
-
-**Sheets & scrubber.** `TocSheet` and `AnnotationsPanel` navigate via `jumpTo`.
-`ProgressScrubber` gets `labelAt = chapterAt(chapterStarts, f)` and `onseek` →
-`goToFraction`; it stops its own click so it doesn't trip `dismissChromeFromBar`.
-
-**Destroy:** flush progress, `controller.destroy()`, `disposeLookup()`, `clearAnnotations()`,
-drop DOM refs and `window.__tsuzuri`. `.reader` is fixed with `height: var(--app-height,
-100dvh)` (not `inset: 0`; [storage-pwa-ios.md §6](storage-pwa-ios.md#6-ios-viewport--srcservicesviewportts))
+**Lookup worker:** warmed when `dict.ready`, disposed after 60 s hidden, pinged on show
+([japanese.md](japanese.md) §6). **Sheets:** TOC, Display and Highlights bodies load on first
+open (a Reload fallback on chunk failure); `.reader` is `inert` while one is open.
+**Destroy:** `controller.destroy()`, `disposeLookup()`, `clearAnnotations()`, drop
+`window.__tsuzuri`. `.reader` is fixed with `height: var(--app-height, 100dvh)` (not
+`inset: 0`; [storage-pwa-ios.md §6](storage-pwa-ios.md#6-ios-viewport--srcservicesviewportts))
 and `touch-action: manipulation`. The bar capsules must fit inside the chrome-toggle band.
 
 ---
@@ -427,17 +382,18 @@ and `touch-action: manipulation`. The bar capsules must fit inside the chrome-to
 ## 12. How to extend
 
 - **Reader setting:** [development.md §6](development.md#6-adding-a-reader-setting).
-- **Gesture:** extend `trackGestures`, keeping the `isPrimary` guards, cancel handling and the
-  swipe-vs-tap split (§7). Content-document listeners on that document's `DocumentInput`
-  signal, host ones on `#ac`. Add a `ReaderCallbacks` entry.
-- **Reading measure:** the `applyLayout` knobs (§5a). Keep units, the `max-inline-size`-last
-  order and the axis swap.
-- **Annotation style:** branch in `drawHighlight` (`Overlayer.underline`/`squiggly`/
-  `strikethrough` exist), extend `Annotation` + store.
+- **Gesture:** extend `trackGestures`, keeping the `isPrimary` guards, screen coordinates,
+  cancel handling and the swipe-vs-tap split (§7). Content-document listeners on that
+  document's signal, host ones on `#ac`. Add a `ReaderCallbacks` entry.
+- **Reading measure:** `layoutFor` (§5a); keep units and the `max-inline-size`-last order.
+- **Annotation style:** the `draw-annotation` handler (`Overlayer.underline`/`squiggly`
+  exist), extend `Annotation` + store.
 
 ## 13. Gotchas
 
-- Swipe and animation are both ours: setting `animated` gives a vertical slide; un-patching
-  foliate's touch turn gives double turns.
+- Swipe and animation are both ours: setting `animated` gives a vertical slide (and patch 3
+  assumes it off); un-patching foliate's touch turn gives double turns.
+- Never add a foliate `show-annotation` listener: highlight taps go through the one pipeline
+  (`highlightAt`).
 - Widening the glyph hit slack (`glyphSlack`, [japanese.md](japanese.md) §3) shrinks the blank
   space the band toggle needs; narrowing it makes text under the band un-lookupable.
