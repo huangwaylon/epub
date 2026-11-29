@@ -11,6 +11,7 @@ import {
 import { supersedeBook } from '../services/library'
 import { requestPersistence } from '../services/storage/persist'
 import { library, pending, refreshLibrary } from './library.svelte'
+import { nav } from './nav.svelte'
 import { showToast } from './toast.svelte'
 
 /** Bundled books and their download state. Status is derived: an entry whose id is in the
@@ -26,12 +27,18 @@ export const catalog = $state<{
 
 let loading: Promise<void> | null = null
 
-/** Idempotent; a failed load can be retried by calling again. */
+/** Idempotent; a failed load can be retried by calling again. Online, the precached catalog
+ *  is then revalidated in the background, so a newer deploy's ids replace stale ones. */
 export function loadCatalog(fetchImpl?: typeof fetch): Promise<void> {
   loading ??= fetchCatalog(fetchImpl)
     .then((entries) => {
       catalog.entries = entries
       catalog.error = null
+      if (navigator.onLine)
+        fetchCatalog(fetchImpl, { fresh: true }).then(
+          (live) => void (catalog.entries = live),
+          () => {},
+        )
     })
     .catch((err) => {
       console.warn('Could not load the book catalog', err)
@@ -65,6 +72,19 @@ export function availableEntries(): CatalogEntry[] {
 }
 
 let persistRequested = false
+
+/** Updates whose old copy was open in the Reader. In memory only: if the app dies first, the
+ *  old copy simply shows as an Update again. */
+const pendingSupersedes: { older: string; newId: string }[] = []
+
+/** Run deferred updates; the Shelf calls this on mount, once the Reader has closed. */
+export async function flushPendingSupersedes(): Promise<void> {
+  if (!pendingSupersedes.length) return
+  for (const { older, newId } of pendingSupersedes.splice(0)) {
+    await supersedeBook(older, newId).catch((err) => console.error('Update failed for', older, err))
+  }
+  await refreshLibrary()
+}
 
 const inflight = new Map<string, Promise<boolean>>()
 
@@ -112,7 +132,12 @@ async function runDownload(
       catalog.entries = catalog.entries.map((e) => (e.slug === live.slug ? live : e))
     }
     const older = outdatedCopy({ ...entry, id: book.id })
-    if (older) await supersedeBook(older, book.id)
+    if (older) {
+      // The Reader would keep saving progress and highlights under the purged id.
+      const r = nav.route
+      if (r.name === 'reader' && r.bookId === older) pendingSupersedes.push({ older, newId: book.id })
+      else await supersedeBook(older, book.id)
+    }
     await refreshLibrary()
     delete catalog.jobs[id]
     if (!quiet) showToast({ message: `${older ? 'Updated' : 'Downloaded'} ${entry.title}` })
@@ -150,15 +175,4 @@ export async function downloadAll(opts: { fetchImpl?: typeof fetch } = {}): Prom
     showToast({ message: ok ? `Downloaded ${ok} of ${todo.length}. ${why}` : why })
   }
   return { ok, failed }
-}
-
-/** Test hook. */
-export function resetCatalog(): void {
-  catalog.entries = []
-  catalog.loaded = false
-  catalog.error = null
-  catalog.jobs = {}
-  loading = null
-  persistRequested = false
-  inflight.clear()
 }

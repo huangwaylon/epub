@@ -1,20 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Annotation } from '../services/types'
 
-// Runes are compiled away by the Svelte plugin, which these plugin-free tests don't load:
-// stand in a non-reactive `$state` so the store module runs as plain TS.
-vi.hoisted(() => {
-  const id = <T>(v: T) => v
-  Object.assign(globalThis, { $state: Object.assign(id, { raw: id }) })
-})
-
 const db = vi.hoisted(() => ({ rows: new Map<string, Annotation>() }))
 vi.mock('../services/storage/db', () => ({
-  getAnnotations: async (bookId: string) => [...db.rows.values()].filter((a) => a.bookId === bookId),
+  getAnnotations: vi.fn(async (bookId: string) => [...db.rows.values()].filter((a) => a.bookId === bookId)),
   putAnnotation: vi.fn(async (a: Annotation) => void db.rows.set(a.id, a)),
   deleteAnnotation: vi.fn(async (id: string) => void db.rows.delete(id)),
 }))
 
+const dbMod = await import('../services/storage/db')
 const store = await import('./annotations.svelte')
 const { annotations, addHighlightRecord, removeHighlightRecord, restoreAnnotations, highlightGroups } = store
 
@@ -37,7 +31,7 @@ describe('annotations store', () => {
     await flush()
     expect(annotations.items).toEqual([a])
     expect([...db.rows.values()]).toEqual([a])
-    expect(store.isHighlighted(a.cfi)).toBe(true)
+    expect(!!store.highlightAt(a.cfi)).toBe(true)
   })
 
   it('keeps a headword', () => {
@@ -65,6 +59,42 @@ describe('annotations store', () => {
     store.setHighlightPainter('book', paint)
     await restoreAnnotations([a])
     expect(paint).toHaveBeenCalledWith(a.cfi)
+  })
+
+  it('a slower, older load never overwrites the newer book', async () => {
+    const rec = (bookId: string): Annotation => ({ id: bookId, bookId, kind: 'highlight', cfi: cfi(1, 1), text: 't', createdAt: 1 })
+    const deferred = () => {
+      let resolve!: (v: Annotation[]) => void
+      return { promise: new Promise<Annotation[]>((r) => (resolve = r)), resolve }
+    }
+    const older = deferred()
+    const newer = deferred()
+    vi.mocked(dbMod.getAnnotations).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    const first = store.loadAnnotations('a')
+    const second = store.loadAnnotations('b')
+    newer.resolve([rec('b')])
+    await second
+    older.resolve([rec('a')])
+    await first
+    expect(annotations.items.map((a) => a.bookId)).toEqual(['b'])
+  })
+
+  it('removes every duplicate record at a CFI', async () => {
+    for (const id of ['d1', 'd2']) db.rows.set(id, { id, bookId: 'book', kind: 'highlight', cfi: cfi(3, 3), text: 't', createdAt: 1 })
+    await store.loadAnnotations('book')
+    expect(removeHighlightRecord(cfi(3, 3))?.id).toBe('d1')
+    await flush()
+    expect(annotations.items).toEqual([])
+    expect(store.highlightAt(cfi(3, 3))).toBeUndefined()
+    expect([...db.rows.keys()]).toEqual([])
+  })
+
+  it('restoring a bookmark twice keeps one copy', async () => {
+    const b: Annotation = { id: 'bm', bookId: 'book', kind: 'bookmark', cfi: cfi(1, 1), text: 's', createdAt: 1 }
+    await restoreAnnotations([b])
+    await restoreAnnotations([b])
+    expect(annotations.bookmarks).toEqual([b])
+    expect(annotations.items).toEqual([b])
   })
 
   it('indexes bookmarks', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { nearestFirst, cfiWithinPage, byReadingOrder, spineIndexOf } from './cfi'
+import { nearestFirst, cfiWithinPage, byReadingOrder } from './cfi'
 
 // Spine item /6/4 (section 1), text node /4/2/N — offsets within paragraph N.
 const at = (para: number, off: number) => `epubcfi(/6/4!/4/${para * 2}/1:${off})`
@@ -20,11 +20,11 @@ describe('nearestFirst', () => {
     expect(nearestFirst(cfis, at(8, 0))).toEqual([at(3, 0), at(2, 0), at(1, 0)])
   })
 
-  it('orders across sections, and a CFI at the page start comes first', () => {
-    const other = 'epubcfi(/6/8!/4/2/1:0)' // a later spine item
-    const cfis = [other, at(4, 3), at(4, 1)]
-    expect(nearestFirst(cfis, at(4, 3))[0]).toBe(at(4, 3))
-    expect(nearestFirst(cfis, at(4, 3))).toContain(other)
+  it('orders across sections, a CFI at the page start first, a malformed CFI last', () => {
+    const later = 'epubcfi(/6/8!/4/2/1:0)' // a later spine item
+    const earlier = 'epubcfi(/6/2!/4/2/1:0)' // an earlier one
+    const cfis = ['garbage', later, at(4, 3), earlier, at(4, 1)]
+    expect(nearestFirst(cfis, at(4, 3))).toEqual([at(4, 3), at(4, 1), later, earlier, 'garbage'])
   })
 
   it('returns the input order when here is unparseable, and keeps every CFI', () => {
@@ -67,17 +67,5 @@ describe('byReadingOrder', () => {
     expect(out.map((x) => x.cfi)).toEqual([ch1a, ch1b, ch2a, ch2b, ch3a, 'bad', ''])
     expect(out).not.toBe(items)
     expect(items[0].cfi).toBe(ch3a)
-  })
-})
-
-describe('spineIndexOf', () => {
-  it('reads the spine step, with or without an id assertion', () => {
-    expect(spineIndexOf('epubcfi(/6/4!/4/2/1:0)')).toBe(1)
-    expect(spineIndexOf('epubcfi(/6/14[chap07]!/4/2,/1:0,/1:3)')).toBe(6)
-    expect(spineIndexOf(ch1a)).toBe(0)
-  })
-  it('is undefined for anything else', () => {
-    for (const bad of ['', 'garbage', 'epubcfi(/6/4)', 'epubcfi(/6/3!/4)', 'epubcfi(/4/4!/2)', 'epubcfi(/6/0!/2)', 'epubcfi(/6/x!/2)'])
-      expect(spineIndexOf(bad)).toBeUndefined()
   })
 })

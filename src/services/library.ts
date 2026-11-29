@@ -94,8 +94,8 @@ export class ChecksumError extends Error {
 export const pendingDelete = new Set<string>()
 const purging = new Map<string, Promise<void>>()
 
-/** Import an EPUB, deduped by content hash. `existed` is true when it was already on the shelf.
- *  `expectedId` rejects (storing nothing) bytes that hash otherwise; `meta` skips the parse. */
+/** Import an EPUB, deduped by content hash. `existed` is true when it was already on the shelf;
+ *  `restored` when its evicted bytes were put back. `expectedId` rejects (storing nothing) bytes that hash otherwise; `meta` skips the parse. */
 export async function importEpub(file: File, opts: { expectedId?: string; meta?: KnownMeta } = {}) {
   // Don't bind the ArrayBuffer: keeps peak heap near 1× the file (large EPUBs can OOM an iPad tab).
   const id = await sha256Hex(await file.arrayBuffer())
@@ -104,10 +104,11 @@ export async function importEpub(file: File, opts: { expectedId?: string; meta?:
   await purging.get(id)?.catch(() => {})
   const existing = await getBookMeta(id)
   if (existing) {
-    if (!(await hasBook(id))) await putBook(id, file)
+    const restored = !(await hasBook(id))
+    if (restored) await putBook(id, file)
     existing.lastOpenedAt = Date.now()
     await putBookMeta(existing)
-    return { book: existing, existed: !wasPending }
+    return { book: existing, existed: !wasPending, restored }
   }
 
   // Roll the bytes back on failure (allSettled: never while the write is still running).
@@ -118,7 +119,7 @@ export async function importEpub(file: File, opts: { expectedId?: string; meta?:
     const now = Date.now()
     const meta: BookMeta = { id, ...parse.value, fileName: file.name, fileSize: file.size, addedAt: now, lastOpenedAt: now }
     await putBookMeta(meta)
-    return { book: meta, existed: false }
+    return { book: meta, existed: false, restored: false }
   } catch (err) {
     await deleteBook(id).catch(() => {})
     throw err
