@@ -25,7 +25,8 @@
 </script>
 
 {#if url}
-  <img class="cover" src={url} alt="" loading="lazy" decoding="async" />
+  <!-- An unloadable cover (a failed thumbnail fetch, a corrupt image) falls back to the placeholder. -->
+  <img class="cover" src={url} alt="" loading="lazy" decoding="async" onerror={() => (url = undefined)} />
 {:else}
   <div class="cover placeholder" style="--h:{hue}">
     <div class="spine"></div>

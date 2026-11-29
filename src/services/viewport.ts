@@ -3,8 +3,9 @@
  * height by the status-bar inset (`100dvh`, `innerHeight`, `visualViewport` alike) until
  * a rotation, and WebKit paints nothing below the document's box. So in a full-screen
  * standalone app we publish the *screen* height: `--doc-height` (html/body/#app) and
- * `--app-height` (fixed overlays). Both depend only on screen size and window width, so
- * they can't feed back into layout.
+ * `--app-height` (fixed overlays). There both depend only on screen size and the window's
+ * size, never on our own layout, so they can't feed back into it. Elsewhere `--doc-height`
+ * is unset (100dvh) and `--app-height` is the visual viewport's height.
  */
 
 /** Visual viewport (lifted to the screen height when known); the layout viewport while
@@ -24,18 +25,23 @@ function isStandalone(): boolean {
   )
 }
 
+/** Most a full-screen window's reported height falls short of the screen (the 59px
+ *  cold-launch status-bar shortfall, with room to spare). */
+const MAX_SHORTFALL = 80
+
 /**
- * The screen height when standalone and the window spans a full screen side (not Split
- * View / Stage Manager). `screen` doesn't swap on iOS rotation, so orientation comes from
- * the width. Assumes index.html's `black-translucent` + `viewport-fit=cover`.
+ * The screen height when standalone and the window plausibly fills the screen: it spans a
+ * full screen side and is at most MAX_SHORTFALL short (not Split View, nor an iPadOS
+ * resizable window that happens to be full width). `screen` doesn't swap on iOS rotation,
+ * so orientation comes from the width. `innerHeight`, not the visual viewport, so the
+ * keyboard doesn't drop the lift. Assumes index.html's `black-translucent` + `viewport-fit=cover`.
  */
 function fullScreenHeight(width: number): number | null {
   if (!isStandalone() || !globalThis.screen) return null
   const short = Math.min(screen.width, screen.height)
   const long = Math.max(screen.width, screen.height)
-  if (Math.abs(width - short) <= 2) return long // portrait
-  if (Math.abs(width - long) <= 2) return short // landscape
-  return null
+  const full = Math.abs(width - short) <= 2 ? long : Math.abs(width - long) <= 2 ? short : null
+  return full !== null && full - window.innerHeight <= MAX_SHORTFALL ? full : null
 }
 
 let raf = 0

@@ -61,6 +61,24 @@ describe('importEpub', () => {
     expect(await blobs.hasBook(meta.id)).toBe(true)
   })
 
+  it('keeps no cover for a non-image or an undecodable image (the shelf draws a placeholder); SVG is kept', async () => {
+    const { lib, makeBook } = await fresh()
+    const coverOf = async (type: string, n: number) => {
+      makeBook.mockResolvedValue({
+        metadata: { title: 'x' },
+        sections: [{}],
+        getCover: async () => new Blob(['<x/>'], { type }),
+      })
+      return (await lib.importEpub(new File([new Uint8Array([n])], 'x.epub'))).book.cover
+    }
+    expect(await coverOf('application/xhtml+xml', 1)).toBeUndefined() // EPUB 2 guide cover.xhtml
+    vi.stubGlobal('OffscreenCanvas', class {})
+    vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('undecodable')))
+    expect(await coverOf('image/jpeg', 2)).toBeUndefined()
+    expect((await coverOf('image/svg+xml', 3))?.type).toBe('image/svg+xml')
+    vi.unstubAllGlobals()
+  })
+
   it('re-importing a book whose bytes are missing restores them', async () => {
     const { lib, blobs } = await fresh()
     const { book: meta } = await lib.importEpub(epub())

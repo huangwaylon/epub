@@ -159,9 +159,11 @@ npm run build    # production build → dist/ (base /epub/)
   selections clamp out of it; highlights skip it (patch 11). Contract: [translation.md](docs/translation.md).
 - **iOS viewport:** a cold Home Screen launch reports a layout viewport short by the
   status-bar inset (852 → 793 on iPhone) until a rotation, and WebKit paints nothing below
-  the document box. `viewport.ts` publishes the **screen** height (standalone, full width) as
-  `--doc-height` (html/body/#app) and `--app-height` (fixed `.reader`, loading screens), which
-  can't feed back into layout. Relies on `black-translucent` + `viewport-fit=cover`.
+  the document box. `viewport.ts` publishes the **screen** height when standalone and full
+  screen (full width, `innerHeight` ≤80px short) as `--doc-height` (html/body/#app) and
+  `--app-height` (fixed `.reader`, loading screens); there both depend only on screen + window
+  size, so they can't feed back into layout (elsewhere `--app-height` is the visual viewport).
+  Relies on `black-translucent` + `viewport-fit=cover`.
 - **Highlight volume is a perf constraint:** `drawSections` paints 24 per task nearest-first,
   seeded before `open()`; the `annotations` store is an immutable `$state.raw` array with maps;
   all create/remove goes through `addHighlight`/`removeHighlight` in `Reader.svelte` (paint
@@ -172,8 +174,8 @@ npm run build    # production build → dist/ (base /epub/)
   hard-deleted when its Undo toast expires (a pending delete still counts as held). Bundled
   books download only on request: SHA-256 must equal the catalog `id` (= library id) →
   `importEpub` with catalog metadata (no foliate on the shelf); never auto-import; a newer
-  build shows **Update** and carries progress/annotations over. The SW precaches the catalog +
-  covers, never the EPUBs (`NetworkOnly`).
+  build shows **Update** and carries progress/annotations over (`reconcileSupersedes`, never
+  for the copy open in the Reader). The SW precaches the catalog + covers; the EPUBs bypass it.
 
 ## On-device status
 Verified on real iPad (iOS 26.5): import, pagination + 縦書き + furigana, swipe turns,

@@ -58,13 +58,51 @@ describe('showUndo', () => {
     expect(r1).not.toHaveBeenCalled()
   })
 
-  it('a plain toast replaces an undo toast, committing it', () => {
+  it('a plain toast waits for a live undo; onexpire runs at the undo\'s own expiry', () => {
     const e1 = vi.fn()
     m.showUndo({ noun: 'book', restore: () => {}, onexpire: e1 })
-    m.showToast({ message: 'Copied' })
-    expect(e1).toHaveBeenCalledOnce()
-    m.showUndo({ noun: 'book', restore: () => {} })
+    vi.advanceTimersByTime(1000)
+    m.showToast({ message: 'Downloaded A' })
+    m.showToast({ message: 'Couldn’t download the book. Try again.' }) // latest wins
     expect(m.toast.current?.message).toBe('Book removed')
+    expect(e1).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(3999)
+    expect(e1).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(e1).toHaveBeenCalledOnce()
+    expect(m.toast.current?.message).toBe('Couldn’t download the book. Try again.')
+    vi.advanceTimersByTime(2400)
+    expect(m.toast.current).toBeNull()
+  })
+
+  it('taking the undo also shows the waiting toast', () => {
+    const r = vi.fn()
+    m.showUndo({ noun: 'book', restore: r })
+    const id = m.showToast({ message: 'Copied' })
+    m.actOnToast()
+    expect(r).toHaveBeenCalledOnce()
+    expect(m.toast.current).toMatchObject({ id, message: 'Copied' })
+  })
+
+  it('a second undo replaces and commits the first', () => {
+    const e1 = vi.fn()
+    const r1 = vi.fn()
+    m.showUndo({ noun: 'highlight', restore: r1, onexpire: e1 })
+    m.showToast({ message: 'Copied' })
+    m.showUndo({ noun: 'book', restore: () => {} })
+    expect(e1).toHaveBeenCalledOnce()
+    expect(m.toast.current?.message).toBe('Book removed')
+    m.dismissToast()
+    expect(r1).not.toHaveBeenCalled()
+    expect(m.toast.current?.message).toBe('Copied') // still waited behind the second undo
+  })
+
+  it('an action toast replaces an undo, committing it', () => {
+    const e1 = vi.fn()
+    m.showUndo({ noun: 'book', restore: () => {}, onexpire: e1 })
+    m.showToast({ message: 'Link to x', action: { label: 'Open', run: () => {} } })
+    expect(e1).toHaveBeenCalledOnce()
+    expect(m.toast.current?.message).toBe('Link to x')
   })
 })
 

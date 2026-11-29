@@ -1,5 +1,6 @@
 // One toast at a time. A replaced toast's `onexpire` still runs, so a deferred delete
-// behind a replaced "Undo" is committed, never lost.
+// behind a replaced "Undo" is committed, never lost. A plain (action-less) toast never cuts
+// a live Undo short: it waits in a one-slot queue (latest wins) and shows once the Undo settles.
 export interface ToastSpec {
   message: string
   action?: { label: string; run: () => void }
@@ -19,27 +20,32 @@ let nextId = 1
 let timer: ReturnType<typeof setTimeout> | undefined
 // The live undo batch (module-level: functions stay out of reactive state).
 let undo: { id: number; noun: UndoNoun; restores: (() => void | Promise<void>)[]; expiries: (() => void)[] } | null = null
+let waiting: Live | null = null
 
-function arm(ms: number) {
+function present(t: Live) {
+  toast.current = t
   clearTimeout(timer)
-  timer = setTimeout(() => settle(false), ms)
+  timer = setTimeout(() => settle(false), t.duration ?? (t.action ? UNDO_MS : 2400))
 }
 
-function settle(took: boolean) {
+/** `next` replaces the toast; without one, a waiting plain toast takes its place. */
+function settle(took: boolean, next?: Live) {
   const t = toast.current
-  if (!t) return
-  clearTimeout(timer)
-  undo = null
-  toast.current = null
-  if (!took) t.onexpire?.()
+  if (t) {
+    clearTimeout(timer)
+    undo = null
+    toast.current = null
+    if (!took) t.onexpire?.()
+  }
+  if (!next && waiting) [next, waiting] = [waiting, null]
+  if (next) present(next)
 }
 
 export function showToast(spec: ToastSpec): number {
-  settle(false)
-  const id = nextId++
-  toast.current = { ...spec, id }
-  arm(spec.duration ?? (spec.action ? UNDO_MS : 2400))
-  return id
+  const live = { ...spec, id: nextId++ }
+  if (!spec.action && undo && undo.id === toast.current?.id) waiting = live
+  else settle(false, live)
+  return live.id
 }
 
 function undoMessage(noun: UndoNoun, n: number): string {
@@ -55,7 +61,7 @@ export function showUndo(o: { noun: UndoNoun; restore: () => void | Promise<void
     undo.restores.push(o.restore)
     if (o.onexpire) undo.expiries.push(o.onexpire)
     t.message = undoMessage(o.noun, undo.restores.length)
-    arm(UNDO_MS)
+    present(t)
     return
   }
   const batch = { id: 0, noun: o.noun, restores: [o.restore], expiries: o.onexpire ? [o.onexpire] : [] }

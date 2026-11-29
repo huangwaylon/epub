@@ -13,6 +13,7 @@
   import Sheet from '../components/Sheet.svelte'
   import StateMessage from '../components/StateMessage.svelte'
   import BookCover from './BookCover.svelte'
+  import { tapVerb } from '../util/tapVerb'
   import {
     catalog,
     loadCatalog,
@@ -20,7 +21,7 @@
     availableEntries,
     downloadBook,
     downloadAll,
-    flushPendingSupersedes,
+    reconcileSupersedes,
   } from '../../stores/catalog.svelte'
   import { bookUrl, type CatalogEntry } from '../../services/catalog'
 
@@ -39,8 +40,9 @@
     settingsComp = loadSettings()
   }
 
-  // Mounting means the Reader has closed: apply updates deferred while their old copy was open.
-  onMount(() => void Promise.all([refreshLibrary(), loadCatalog(), flushPendingSupersedes()]))
+  // Mounting means the Reader has closed: finish updates skipped while their old copy was open
+  // (or interrupted), once the library and catalog slugs are current.
+  onMount(() => void Promise.all([refreshLibrary(), loadCatalog()]).then(reconcileSupersedes))
 
   const empty = $derived(library.books.length === 0 && library.importing === 0)
   const available = $derived(library.loading ? [] : availableEntries())
@@ -107,8 +109,8 @@
       <div class="intro">
         <h2>Your shelf is empty</h2>
         <p>
-          {available.length ? 'Download one of the included books, or tap' : 'Tap'} + to add an EPUB from Files or
-          iCloud Drive. While reading, tap any Japanese word to look it up (get the offline dictionary in
+          {available.length ? `Download one of the included books, or ${tapVerb().toLowerCase()}` : tapVerb()} + to add an EPUB from Files or
+          iCloud Drive. While reading, {tapVerb().toLowerCase()} any Japanese word to look it up (get the offline dictionary in
           <button class="link" onclick={openSettings}>Settings</button>).
         </p>
       </div>
@@ -348,6 +350,11 @@
     padding: var(--sp-3);
     margin: calc(-1 * var(--sp-3));
     width: calc(100% + 2 * var(--sp-3)); /* a shrink-to-fit button grew to its intrinsic size */
+  }
+  @media (min-width: 768px) and (min-height: 500px) {
+    .card {
+      contain-intrinsic-size: auto 200px auto 380px; /* the wider columns' cards (content box ~202×362-402 on iPad) */
+    }
   }
   .card:focus-visible {
     outline-offset: 3px;

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 const { makeBook } = vi.hoisted(() => ({ makeBook: vi.fn() }))
 vi.mock('../vendor/foliate-js/view.js', () => ({ makeBook }))
 
-import { deriveStatus, readWithProgress, downloadErrorMessage, NetworkError, type CatalogEntry } from './catalog'
+import { readWithProgress, downloadErrorMessage, NetworkError, type CatalogEntry } from './catalog'
 
 const bytes = new Uint8Array(Array.from({ length: 5000 }, (_, i) => i % 251))
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
@@ -52,20 +52,6 @@ function fakeFetch(epub: Uint8Array, opts: { cover?: boolean; status?: number } 
     return new Response('', { status: 404 })
   }) as unknown as typeof fetch
 }
-
-describe('deriveStatus', () => {
-  const e = entry()
-  it('is available with no job and not in the library', () => {
-    expect(deriveStatus(e, new Set(), undefined)).toEqual({ kind: 'available' })
-  })
-  it('reports the job while downloading or failed', () => {
-    expect(deriveStatus(e, new Set(), { kind: 'downloading', progress: 0.4 })).toEqual({ kind: 'downloading', progress: 0.4 })
-    expect(deriveStatus(e, new Set(), { kind: 'error', message: 'x' })).toEqual({ kind: 'error', message: 'x' })
-  })
-  it('is downloaded whenever the library has the id, even with a stale job', () => {
-    expect(deriveStatus(e, new Set([e.id]), { kind: 'error', message: 'x' })).toEqual({ kind: 'downloaded' })
-  })
-})
 
 describe('readWithProgress', () => {
   it('reports monotonic progress against Content-Length, ending at 1', async () => {

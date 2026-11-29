@@ -10,10 +10,16 @@
   import Icon from '../components/Icon.svelte'
   import DictProgress from '../components/DictProgress.svelte'
 
+  onMount(() => void getDb().catch(() => {})) // initialises the dict store
+
   let status = $state<StorageStatus | null>(null)
-  onMount(async () => {
-    void getDb().catch(() => {}) // initialises the dict store
-    status = await storageStatus()
+  // Re-read once a dictionary download finishes in this sheet (it adds tens of MB).
+  const dictReady = $derived(dictPhase() === 'ready')
+  $effect(() => {
+    void dictReady
+    let live = true
+    void storageStatus().then((s) => live && (status = s))
+    return () => (live = false)
   })
 </script>
 
