@@ -85,9 +85,9 @@ export default defineConfig(({ command, isPreview }) => {
             'books/*.webp',
           ],
           // The IPADIC dict is runtime-cached (below). The foliate loaders are unreachable
-          // (EPUB only, no TTS/search); the `foliate-` prefix comes from chunkFileNames.
-          globIgnores: ['**/kuromoji/**', 'assets/foliate-{mobi,fb2,comic-book,tts,search}-*.js'],
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          // (EPUB only, no TTS/search; fflate is MOBI's); the `foliate-` prefix comes from
+          // chunkFileNames.
+          globIgnores: ['**/kuromoji/**', 'assets/foliate-{mobi,fflate,fb2,comic-book,tts,search}-*.js'],
           navigateFallback: `${base}index.html`,
           cleanupOutdatedCaches: true,
           // Deliberately NO expiration (age or maxEntries): the dict is an all-or-nothing
@@ -105,7 +105,7 @@ export default defineConfig(({ command, isPreview }) => {
               options: {
                 // Bump with the dict contents; keep in sync with IPADIC_CACHE (jp/ipadic.ts).
                 cacheName: 'kuromoji-ipadic-v2',
-                cacheableResponse: { statuses: [0, 200] },
+                cacheableResponse: { statuses: [200] }, // same-origin: never opaque
               },
             },
           ],

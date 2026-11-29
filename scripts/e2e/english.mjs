@@ -18,6 +18,7 @@ const check = (name, ok, extra = '') => {
   if (!ok) failed++
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`)
 }
+const missing = (what) => check(`precondition missing: ${what}`, false)
 
 /** In-page helpers, installed once per page. */
 const HELPERS = () => {
@@ -98,15 +99,18 @@ const HELPERS = () => {
     const r = charRect(node, offset)
     return onScreen(r) ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null
   }
-  /** Centre of the first on-screen glyph of unit `tz`'s English. */
+  /** Centre of the first on-screen glyph of unit `tz`'s English (else of any unit's: a
+   *  unit's English can fall on the next page). */
   window.__englishPoint = (tz) => {
-    const en = T().doc.querySelector(`.tsuzuri-en[data-tz="${tz}"]`)
-    const t = en?.firstChild
-    if (!t) return null
-    for (let i = 0; i < t.data.length; i++) {
-      if (t.data[i] === ' ') continue
-      const r = charRect(t, i)
-      if (onScreen(r)) return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }
+    const ens = [...T().doc.querySelectorAll('.tsuzuri-en')].sort((a, b) => (b.dataset.tz === tz) - (a.dataset.tz === tz))
+    for (const en of ens) {
+      const t = en.firstChild
+      if (t?.nodeType !== 3) continue
+      for (let i = 0; i < t.data.length; i++) {
+        if (t.data[i] === ' ') continue
+        const r = charRect(t, i)
+        if (onScreen(r)) return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }
+      }
     }
     return null
   }
@@ -136,8 +140,37 @@ const HELPERS = () => {
 }
 
 async function run(device, url) {
-  const { browser, page } = await launch(device, url)
+  const { browser, page } = await launch(device)
+  // Skip the first-run hint: its 6 s toast would hold off the sideways hint checked below.
+  await page.evaluateOnNewDocument(() => localStorage.setItem('tsuzuri:hinted', '1'))
+  await page.goto(url, { waitUntil: 'networkidle0' })
   const shot = (name) => page.screenshot({ path: `/tmp/en-${device}-${name}.png` })
+  /** The card's state for unit `tz`, once its lookup has settled. */
+  const st = async (tz) => {
+    await page.waitForFunction(() => !document.querySelector('.popup .skel'), { timeout: 10_000 }).catch(() => {})
+    return page.evaluate((tz) => {
+      const s = window.__tsuzuri.dictState
+      const en = window.__tsuzuri.doc.querySelector(`.tsuzuri-en[data-tz="${tz}"]`)
+      const card = document.querySelector('.popup')?.getBoundingClientRect()
+      return {
+        open: s.open,
+        expanded: s.translationOpen,
+        // The card offers this unit's English (collapsed: the disclosure; expanded: its text).
+        matches: !!en && !!document.querySelector('.popup .tr-toggle') &&
+          (!s.translationOpen || document.querySelector('.popup .tr-text')?.textContent.trim() === en.textContent.trim()),
+        needsDownload: s.needsDownload,
+        // The lookup itself: dictionary entries shown, or "Couldn't look this up" / no match.
+        entries: document.querySelectorAll('.popup .entry').length,
+        error: !!document.querySelector('.popup .none'),
+        text: !!document.querySelector('.popup .tr-text'),
+        inView: !!card && card.left >= 0 && card.top >= 0 && card.right <= innerWidth && card.bottom <= innerHeight,
+        margins: card ? [Math.round(card.left), Math.round(innerWidth - card.right)] : null,
+        hiddenOnPage: !!en && getComputedStyle(en).display === 'none',
+      }
+    }, tz)
+  }
+  /** The card shows dictionary entries (the lookup succeeded). */
+  const looked = (s) => s.entries > 0 && !s.error
   try {
     // Fresh profile: download the book from the shelf's Included books, then open it.
     const lib = (t) => [...document.querySelectorAll('button.card:not(.bundled-card)')].find((b) => b.querySelector('.title')?.textContent === t)
@@ -160,19 +193,21 @@ async function run(device, url) {
         if (gd) {
           await page.keyboard.press('e') // hide English so the tap lands on Japanese
           await sleep(900)
-          await page.evaluate(({ x, y }) => window.__tapDoc(x, y), (await page.evaluate(() => window.__findUnitGlyph())) ?? gd)
+          const gt = (await page.evaluate(() => window.__findUnitGlyph())) ?? gd
+          await page.evaluate(({ x, y }) => window.__tapDoc(x, y), gt)
           await sleep(600)
           await page.evaluate(() => document.querySelector('.popup .dl-btn')?.click())
           const got = await page
             .waitForFunction(() => window.__tsuzuri.dictState.result?.entries?.length, { timeout: 120_000 })
             .then(() => true, () => false)
-          check(`${device}: the card fills in after downloading the dictionary from it`, got)
+          const sd = await st(gt.tz)
+          check(`${device}: the card fills in after downloading the dictionary from it`, got && looked(sd), JSON.stringify(sd))
           await shot('downloaded')
           await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
           await sleep(300)
           await page.keyboard.press('e')
           await sleep(900)
-        }
+        } else missing(`${device}: a translated unit to download the dictionary from`)
         // Bars → Display → 横書き; the book re-opens.
         await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
         await sleep(600)
@@ -190,6 +225,8 @@ async function run(device, url) {
         await page.evaluate(HELPERS)
       }
       const p = `${device}: ${mode}`
+      // A fresh profile: 縦書き runs before the dictionary download, 横書き after it.
+      const dict = mode === 'horizontal'
       // Into the main chapter, a few pages in.
       await page.evaluate(async () => {
         const c = window.__tsuzuri.controller
@@ -223,38 +260,21 @@ async function run(device, url) {
       const start = await page.evaluate(() => window.__pageStart())
       await page.evaluate(({ x, y }) => window.__tapDoc(x, y), g)
       await sleep(600)
-      const st = () =>
-        page.evaluate((tz) => {
-          const s = window.__tsuzuri.dictState
-          const en = window.__tsuzuri.doc.querySelector(`.tsuzuri-en[data-tz="${tz}"]`)
-          const card = document.querySelector('.popup')?.getBoundingClientRect()
-          return {
-            open: s.open,
-            expanded: s.translationOpen,
-            // The card offers this unit's English (collapsed: the disclosure; expanded: its text).
-            matches: !!en && !!document.querySelector('.popup .tr-toggle') &&
-              (!s.translationOpen || document.querySelector('.popup .tr-text')?.textContent.trim() === en.textContent.trim()),
-            needsDownload: s.needsDownload,
-            text: !!document.querySelector('.popup .tr-text'),
-            inView: !!card && card.left >= 0 && card.top >= 0 && card.right <= innerWidth && card.bottom <= innerHeight,
-            margins: card ? [Math.round(card.left), Math.round(innerWidth - card.right)] : null,
-            hiddenOnPage: !!en && getComputedStyle(en).display === 'none',
-          }
-        }, g.tz)
-      const s1 = await st()
+      const s1 = await st(g.tz)
       check(`${p}: the card carries the tapped unit's English`, s1.open && s1.matches, JSON.stringify(s1))
-      if (s1.needsDownload) check(`${p}: without the dictionary the translation opens by itself`, s1.expanded && s1.text)
+      if (dict) check(`${p}: the lookup succeeds`, looked(s1), JSON.stringify(s1))
+      else check(`${p}: without the dictionary the translation opens by itself`, s1.needsDownload && s1.expanded && s1.text, JSON.stringify(s1))
       await shot(`${mode}-card`)
       const toggle = () => page.evaluate(() => document.querySelector('.popup .tr-toggle')?.click())
       if (s1.expanded) {
         await toggle()
         await sleep(250)
       }
-      const s2 = await st()
+      const s2 = await st(g.tz)
       check(`${p}: Show translation row collapses the English`, s2.open && !s2.expanded && !s2.text, JSON.stringify(s2))
       await toggle()
       await sleep(250)
-      const s3 = await st()
+      const s3 = await st(g.tz)
       check(`${p}: expanding keeps the card open, on screen`, s3.open && s3.expanded && s3.text && s3.inView, JSON.stringify(s3))
       if (device === 'iphone') check(`${p}: phone card has equal side margins`, !!s3.margins && Math.abs(s3.margins[0] - s3.margins[1]) <= 2, JSON.stringify(s3.margins))
       check(`${p}: the page doesn't move (English stays off the page)`, s3.hiddenOnPage && (await page.evaluate(() => window.__pageStart())) === start)
@@ -264,17 +284,17 @@ async function run(device, url) {
       await shot(`${mode}-translation`)
       await page.keyboard.press('t')
       await sleep(200)
-      const s4 = await st()
+      const s4 = await st(g.tz)
       await page.keyboard.press('t')
       await sleep(200)
-      const s5 = await st()
+      const s5 = await st(g.tz)
       check(`${p}: 't' toggles the card's translation`, !s4.expanded && s5.expanded)
       await page.keyboard.press('Tab')
       await sleep(200)
       const focused = await page.evaluate(() => !!document.activeElement?.closest('.popup'))
       await page.keyboard.press('t')
       await sleep(200)
-      const s6 = await st()
+      const s6 = await st(g.tz)
       check(`${p}: Tab focuses the card, then 't' still toggles`, focused && s6.open && !s6.expanded, JSON.stringify({ focused, ...s6 }))
       await page.keyboard.press('t')
       await sleep(200)
@@ -285,18 +305,19 @@ async function run(device, url) {
       check(`${p}: a tap dismisses the card (and the tint)`, !(await page.evaluate(() => window.__tsuzuri.dictState.open)) && !(await tinted()))
       await page.evaluate(({ x, y }) => window.__tapDoc(x, y), g)
       await sleep(500)
-      check(`${p}: the same unit reopens with its translation open`, (await st()).expanded)
+      const sr = await st(g.tz)
+      check(`${p}: the same unit reopens with its translation open`, sr.expanded && (!dict || looked(sr)), JSON.stringify(sr))
       await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
       await sleep(300)
       const other = await page.evaluate((tz) => window.__findUnitGlyph(false, tz), g.tz)
       if (other) {
         await page.evaluate(({ x, y }) => window.__tapDoc(x, y), other)
         await sleep(500)
-        const so = await page.evaluate(() => ({ s: window.__tsuzuri.dictState.translationOpen, n: window.__tsuzuri.dictState.needsDownload }))
-        check(`${p}: another unit opens collapsed (dictionary installed) or expanded (not)`, so.s === so.n, JSON.stringify(so))
+        const so = await st(other.tz)
+        check(`${p}: another unit opens collapsed (dictionary installed) or expanded (not)`, so.expanded === !dict && so.needsDownload === !dict && (!dict || looked(so)), JSON.stringify(so))
         await page.evaluate(() => window.__tapHost(innerWidth * 0.005, innerHeight / 2))
         await sleep(300)
-      }
+      } else missing(`${p}: a second translated unit on screen`)
 
       // 'e' with a card open closes it and shows all English, keeping the page.
       await page.evaluate(({ x, y }) => window.__tapDoc(x, y), g)
@@ -316,7 +337,7 @@ async function run(device, url) {
         await sleep(500)
         const s3 = await page.evaluate(() => ({ open: window.__tsuzuri.dictState.open, all: getComputedStyle(window.__tsuzuri.doc.querySelector('.tsuzuri-en')).display }))
         check(`${p}: English tap in show-all is a blank tap`, !s3.open && s3.all === 'block', JSON.stringify(s3))
-      }
+      } else missing(`${p}: English on screen in show-all`)
       await shot(`${mode}-all-again`)
       // The top-bar languages button keeps the page too (hide, then show again).
       for (const label of ['Hide English', 'Show English']) {
