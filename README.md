@@ -19,7 +19,7 @@ Fully client-side; no backend.
   saved yellow automatically, one per headword (grammar words skipped), undoable.
 - 🇬🇧 **English alongside the Japanese**: bundled books carry a paragraph-aligned
   translation. Show all of it on the page, or hide it and read one passage at a time in the
-  definition card (Show translation).
+  definition card (its Translation disclosure).
 - 📚 **Included books**: six Japanese novels as optional downloads
   ([docs/translation.md](docs/translation.md)).
 - 🎨 Light / Sepia / Dark themes, typeface, size, spacing and margins.

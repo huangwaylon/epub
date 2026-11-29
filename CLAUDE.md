@@ -16,9 +16,10 @@ https://huangwaylon.github.io/epub/ ([docs/deployment.md](docs/deployment.md)).
 - **Mouse/keys:** one wheel stroke = one turn; a click defines, a **drag selects**, a margin
   click (bars hidden) turns, a double-click keeps the card. ←/→ ↑/↓ PgUp/PgDn Space turn;
   **Esc** dismisses the card/selection, else toggles the bars; Tab focuses an open card.
-- **Tap on a Japanese word** defines it. With **Highlight looked-up words** (Display, default
-  on) it is also saved yellow as a **word record**, one per headword per book (a repeat shows
-  **Saved · Remove**). Never auto-saved: headings, TOC/link text, words inside a highlight, or
+- **Tap on a Japanese word** defines it and tints it (neutral `tsz-lookup` CSS highlight, not
+  over yellow). With **Highlight looked-up words** (Display, default on) it is also saved
+  yellow as a **word record**, one per headword per book (a repeat shows **Saved · Remove**,
+  or **Saved elsewhere · Remove** when the record is at another spot). Never auto-saved: headings, TOC/link text, words inside a highlight, or
   what `autoSaveable` (`jp/vocab.ts`) rejects (the card offers **Save word**). Removing this
   tap's own save is silent; other removals close the card, undoable. Works in the bar bands.
 - **While a definition card or the selection toolbar is open, the first tap, turn key or
@@ -31,13 +32,15 @@ https://huangwaylon.github.io/epub/ ([docs/deployment.md](docs/deployment.md)).
   highlight** (even with no match). A highlight hit off-glyph opens its card (no furigana).
 - **English** (bundled books, `.tsuzuri-en` after each unit): **Show / Hide all** from the
   top-bar button, `e`, or Display → Translation (persisted `showEnglish`). With it off, a
-  word's card has **Show translation**: that unit's English inside the card (horizontal in
-  縦書き too; no reflow; `t` toggles; sticky per unit; open without the dictionary; underlines
-  its Japanese). A tap on English is blank. A one-time toast offers 横書き for sideways English.
+  word's card has a **Translation** disclosure: that unit's English inside the card (horizontal
+  in 縦書き too; no reflow; `t` toggles; stays open for the same unit; opens by itself without
+  the dictionary) while its Japanese gets an accent wash (`tz-unit`). A tap on English is
+  blank. A one-time toast offers horizontal text when show-all English runs sideways.
 - Bottom progress bar is **drag-to-scrub** (previews the target chapter).
-- Highlights are always yellow; translated units get an underline. **Highlights & Bookmarks**
-  groups by chapter in reading order; deleting a book/highlight/bookmark is undoable from a
-  toast (or ⌘/Ctrl-Z). On iPad, **Display** settings open as a popover under the Aa button.
+- Highlights are always yellow. **Highlights & Bookmarks** groups by chapter in reading order
+  (opens on Bookmarks when there are no highlights); deleting a book/highlight/bookmark is
+  undoable from a toast (or ⌘/Ctrl-Z). **Display** is a popover under Aa at ≥768px wide (a
+  full-height side panel in phone landscape), a half-height sheet in phone portrait.
 
 ## Stack
 Svelte 5 (runes) · TypeScript · Vite + `vite-plugin-pwa`. Rendering: **foliate-js** (vendored,
@@ -45,18 +48,22 @@ MIT). Dictionary: `@birchill/jpdict-idb` + `@birchill/normal-jp` + a **vendored 
 deinflector. Segmentation: **kuromoji** (`@sglkc/kuromoji`, IPADIC). Storage: **OPFS** (EPUB
 bytes, IndexedDB fallback) + **IndexedDB** via `idb`. Those four are the only runtime deps.
 
-## Architecture (strict downward deps)
+## Architecture (downward deps)
 ```
 UI (src/lib/**, Svelte) → stores (src/stores/*.svelte.ts) → services (src/services/**,
 framework-agnostic) → vendored engines (src/vendor/foliate-js)
 ```
+UI may call services directly; services never import stores or Svelte. One exception: the
+`nav` store owns the lazy Reader chunk (`loadReader`).
 - **Entry:** `src/main.ts` mounts immediately (no IndexedDB await). An inline script in
   `index.html` sets `data-theme` from a localStorage mirror (`tsuzuri:settings`) before
-  first paint; `initSettings` then hydrates from IDB (source of truth).
+  first paint; `initSettings` then hydrates from IDB (source of truth). SW update check on
+  foreground (≤ hourly).
 - **Routing:** `App.svelte` switches Shelf ↔ Reader via the `nav` store; the route goes to
   sessionStorage only right before a deliberate reload (SW update, "Try again").
-- **Lazy loading:** the Shelf never loads foliate. The Reader chunk loads via retryable
-  `loadReader()` and prefetches foliate's zip/epub/paginator chunks at mount.
+- **Lazy loading:** the Shelf never loads foliate (`library.ts` imports `view.js` on demand).
+  The Reader chunk loads via retryable `loadReader()` (warmed when idle and on cover press);
+  `prefetchEngine()` fetches foliate's zip/epub/paginator chunks at mount.
 - **Reader core:** one `ReaderController` (`src/services/reader/controller.ts`) owns
   `<foliate-view>`, with single-purpose helpers beside it (`gestures`, `turns`, `highlights`,
   `english`, `styles`, `layout`); `src/lib/reader/Reader.svelte` wires it to the UI and owns
@@ -68,7 +75,7 @@ framework-agnostic) → vendored engines (src/vendor/foliate-js)
 | Area | Code | Doc |
 |---|---|---|
 | System map, data flows, stores | `src/stores`, `src/main.ts`, `src/App.svelte` | [architecture.md](docs/architecture.md) |
-| Reader / foliate / pagination / taps / highlights | `src/services/reader/*`, `src/lib/reader/*`, `src/vendor/foliate-js` | [reader-engine.md](docs/reader-engine.md) |
+| Reader / foliate / pagination / taps / highlights | `src/services/reader/*`, `src/services/cfi.ts`, `src/lib/reader/*`, `src/lib/util/{chromeBand,anchoredPosition}.ts`, `src/vendor/foliate-js` | [reader-engine.md](docs/reader-engine.md) |
 | Dictionary, deinflection, lookup, word extraction | `src/services/jp/*` | [japanese.md](docs/japanese.md) |
 | Storage, data model, PWA, iOS viewport | `src/services/storage/*`, `src/services/viewport.ts`, `vite.config.ts`, `index.html` | [storage-pwa-ios.md](docs/storage-pwa-ios.md) |
 | Bundled books (catalog, download, Included books UI) | `src/services/catalog.ts`, `src/stores/catalog.svelte.ts`, `public/books/`, `scripts/books/*` | [storage-pwa-ios.md §4a](docs/storage-pwa-ios.md), [translation.md](docs/translation.md) |
@@ -169,7 +176,7 @@ edge-band chrome, tap-to-define, highlights, bookmarks, position persistence.
 worker (`DecompressionStream`, memory), swipe-on-move and the held section-crossing swipe,
 the WAAPI settle-in, `screenX` inside the closed-shadow iframe, wheel/trackpad turns, the
 cold-launch viewport fix, dark splash screens, glass/backdrop-filter cost, highlight blend
-cost, the `tz-unit` underline in vertical-rl, the writing-mode rebuild in place,
+cost, the `tz-unit` wash in vertical-rl, the writing-mode rebuild in place,
 settings-derived vertical layout, and Home Screen storage durability.
 
 ## Skills (`.claude/skills/`)
