@@ -3,13 +3,17 @@ import { viewportSize } from './viewport'
 
 // Node env, no jsdom: hand-mock the few globals viewportSize reads.
 let standalone = true
-const vv = { width: 393, height: 754, scale: 1, addEventListener() {} }
+// The cold-launch under-report: 852 − 59px status-bar inset.
+const vv = { width: 393, height: 793, scale: 1, addEventListener() {} }
+const win = { innerWidth: 393, innerHeight: 793 }
+const size = (w: number, h: number) => (Object.assign(vv, { width: w, height: h }), Object.assign(win, { innerWidth: w, innerHeight: h }))
 
 beforeEach(() => {
   standalone = true
-  Object.assign(vv, { width: 393, height: 754, scale: 1 })
+  vv.scale = 1
+  size(393, 793)
   vi.stubGlobal('visualViewport', vv)
-  vi.stubGlobal('window', { innerWidth: vv.width, innerHeight: vv.height })
+  vi.stubGlobal('window', win)
   vi.stubGlobal('navigator', {
     get standalone() {
       return standalone
@@ -27,24 +31,38 @@ describe('viewportSize — iOS cold-launch under-report', () => {
   })
 
   it('uses the short screen side in landscape', () => {
-    Object.assign(vv, { width: 852, height: 300 })
+    size(852, 334)
     expect(viewportSize()).toEqual({ w: 852, h: 393 })
   })
 
+  it('keeps the lift while the keyboard shrinks only the visual viewport', () => {
+    vv.height = 450
+    expect(viewportSize()).toEqual({ w: 393, h: 852 })
+  })
+
   it('leaves a correct report alone', () => {
-    vv.height = 852
+    size(393, 852)
     expect(viewportSize().h).toBe(852)
   })
 
   it('does nothing in the Safari tab (not standalone)', () => {
     standalone = false
+    size(393, 754)
     expect(viewportSize().h).toBe(754)
   })
 
   it('does nothing in a windowed iPad app (Split View / Stage Manager)', () => {
     vi.stubGlobal('screen', { width: 1194, height: 834 })
-    Object.assign(vv, { width: 700, height: 800 })
+    size(700, 800)
     expect(viewportSize()).toEqual({ w: 700, h: 800 })
+  })
+
+  it('does nothing in a full-width but short iPadOS resizable window', () => {
+    vi.stubGlobal('screen', { width: 834, height: 1194 })
+    size(1194, 640)
+    expect(viewportSize()).toEqual({ w: 1194, h: 640 })
+    size(834, 600) // portrait-width window
+    expect(viewportSize()).toEqual({ w: 834, h: 600 })
   })
 })
 

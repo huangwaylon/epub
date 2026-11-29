@@ -84,7 +84,7 @@ annotations to a new id (bundled-book update, §4a).
 
 ## 4. Library — `src/services/library.ts`, `src/stores/library.svelte.ts`
 
-`importEpub(file, { expectedId?, meta? })` → `{ book, existed }`:
+`importEpub(file, { expectedId?, meta? })` → `{ book, existed, restored }` (`restored`: an existing row whose missing bytes were put back):
 1. `id = sha256Hex(await file.arrayBuffer())`, the buffer unbound so peak heap stays near 1×
    the file (large EPUBs can OOM an iPad tab). A hash other than `expectedId` throws
    `ChecksumError` before anything is stored.
@@ -116,7 +116,9 @@ the purge between bytes and rows. Highlights and bookmarks are deleted at once
 records already present (by id, or CFI for highlights) and repaints the open book's. The toast
 store (`src/stores/toast.svelte.ts`) shows one toast, 5 s for Undo; same-noun deletes coalesce
 ("2 highlights deleted"), and a replaced toast's `onexpire` still runs, so a deferred book
-delete is committed, never lost.
+delete is committed, never lost. A plain (action-less) toast never cuts a live Undo short: it
+waits in a one-slot queue (latest wins) and shows when the Undo settles; another Undo or an
+action toast still replaces (and commits) it.
 
 ## 4a. Bundled books — `src/services/catalog.ts`, `src/stores/catalog.svelte.ts`
 
@@ -125,10 +127,11 @@ delete is committed, never lost.
 `[{slug, id, title, author, language, dir, file, size, cover, translation?: {lang, coverage}}]`.
 `id` is the EPUB's SHA-256, i.e. its library id. Malformed entries are dropped.
 
-- **Status** (`deriveStatus`): in the library (or pending delete) ⇒ `downloaded`; else the
-  store's job (`downloading` 0–1, or `error`); else `update` if the library holds an older build
-  of the same slug (`bookSlug`: `BookMeta.slug`, else a `<slug>.epub` file name); else
-  `available`. Downloading a pending-delete book cancels the delete. Nothing is auto-imported.
+- **Status:** an entry in the library (or pending delete) is downloaded and not offered; for
+  the rest, `entryStatus` is the store's job (`downloading` 0–1, or `error`); else `update` if
+  the library holds an older build of the same slug (`bookSlug`: `BookMeta.slug`, else a
+  `<slug>.epub` file name); else `available`. Downloading a pending-delete book (Download all,
+  a stale tap) is a no-op: the delete stands. Nothing is auto-imported.
 - **Download** (`downloadEntry`): fetch with `cache: 'no-cache'` (Pages serves `max-age=600`,
   and a cached older build fails the checksum), stream progress against Content-Length (ignored
   when content-encoded; falls back to `size`), fetch the cover best-effort (precached), then
@@ -138,7 +141,10 @@ delete is committed, never lost.
   against the live entry for that slug.
 - **Update:** an older build of the same slug is replaced via `supersedeBook` (`moveBookData`
   + immediate purge), carrying progress and annotations over (the rebuild keeps the Japanese
-  DOM and CFIs skip the English, TSUZURI PATCH 5).
+  DOM and CFIs skip the English, TSUZURI PATCH 5). `reconcileSupersedes()` does this for every
+  downloaded entry, after each download and on Shelf mount (once the library and catalog have
+  loaded), skipping the copy open in the Reader. It is derived from storage, so a skipped,
+  failed or interrupted supersede is simply redone next time; calls are queued.
 - **Errors** (`downloadErrorMessage`): `NetworkError` or offline → "You're offline…",
   `ChecksumError` → "corrupted", `QuotaExceededError` → "Not enough storage", else a generic
   retry; shown on the card and in a toast. **Download all** runs sequentially (one EPUB in
@@ -156,11 +162,10 @@ delete is committed, never lost.
 | `manifest` | "Tsuzuri — Japanese Reader" / "Tsuzuri", `standalone`, `orientation: 'any'`, colours `#f6f3ec`, `start_url`/`scope` = `base`; `icon-192`, `icon-512`, `maskable-512` |
 | `clientsClaim` | `true`, so the first-visit page is controlled and the IPADIC fetched in that session is runtime-cached |
 | `globPatterns` | `**/*.{js,css,html}`, `favicon.svg`, `icons/apple-touch-icon-180.png`, `books/catalog.json`, `books/*.webp` (the shelf lists bundled books offline; EPUBs and splash screens are not precached) |
-| `globIgnores` | `**/kuromoji/**`, `assets/foliate-{mobi,fb2,comic-book,tts,search}-*.js` (unreachable loaders; prefix set by `chunkFileNames`) |
-| `maximumFileSizeToCacheInBytes` | 6 MiB |
+| `globIgnores` | `**/kuromoji/**`, `assets/foliate-{tts,search}-*.js` (unreachable: no read-aloud or search UI; prefix set by `chunkFileNames`) |
 | `navigateFallback` | `` `${base}index.html` `` |
 | `cleanupOutdatedCaches` | `true` (precaches only) |
-| `runtimeCaching` | `/\/books\/[^/]+\.epub$/` → `NetworkOnly` (bytes go to OPFS; a Cache API copy would double storage). `/\/kuromoji\/dict\/.*\.dat\.gz$/` → `CacheFirst`, `kuromoji-ipadic-v2` (= `IPADIC_CACHE`), `statuses: [0, 200]`, **no `expiration`** (a partial shard set builds no trie) |
+| `runtimeCaching` | `/\/kuromoji\/dict\/.*\.dat\.gz$/` → `CacheFirst`, `kuromoji-ipadic-v2` (= `IPADIC_CACHE`), `statuses: [200]` (same-origin, never opaque), **no `expiration`** (a partial shard set builds no trie). Bundled EPUBs match no route, so they bypass the SW: never cached (the bytes go to OPFS; a Cache API copy would double storage) |
 | `devOptions` | enabled only with `PWA_DEV=1` (`type: 'module'`) |
 
 `define` exposes `__APP_VERSION__` ([deployment.md](./deployment.md#1-workflow-deployyml)) and
@@ -210,8 +215,11 @@ status-bar inset (852 → 793 px on a 393×852 phone). `100dvh`, `innerHeight` a
 below the document's box, so even a screen-tall fixed overlay is clipped.
 
 **Fix.** `fullScreenHeight(width)` returns the screen height when standalone
-(`navigator.standalone` or `display-mode: standalone`) and the window width equals a screen
-side ±2px (excludes Split View, Slide Over, Stage Manager). iOS doesn't swap
+(`navigator.standalone` or `display-mode: standalone`), the window width equals a screen
+side ±2px (excludes Split View, Slide Over, Stage Manager) and `innerHeight` is at most 80px
+short of that height (covers the 59px cold-launch shortfall; excludes an iPadOS resizable
+window that is full width but shorter, which would otherwise get a document taller than the
+window). `innerHeight`, not the visual viewport, so the keyboard doesn't drop it. iOS doesn't swap
 `screen.width/height` on rotation, so orientation comes from the width. Relies on
 `black-translucent` + `viewport-fit=cover`. `initViewport()` publishes on `<html>`:
 
@@ -226,7 +234,9 @@ side ±2px (excludes Split View, Slide Over, Stage Manager). iOS doesn't swap
   2px rounding gate). Chrome-verified only as a no-op; on-device: cold-launch a phone, open a
   sheet and an Undo toast — both sit at the screen bottom.
 
-Both depend only on screen size and window width, so they can't feed back into layout. They are
+In the full-screen standalone case both depend only on screen size and the window's size
+(never our layout), so they can't feed back into it; otherwise `--doc-height` is unset and
+`--app-height` is `visualViewport.height`. They are
 re-published on `visualViewport`/window `resize` and `orientationchange`; writes are
 rAF-coalesced, `--app-height` is gated at 2px, and both are re-asserted at `load` and 300 ms
 later. A `scroll` listener pins the overflow-hidden root at 0 (focus and anchors can still

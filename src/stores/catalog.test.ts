@@ -38,7 +38,7 @@ beforeEach(() => vi.unstubAllGlobals())
 const settle = () => new Promise((r) => setTimeout(r, 20))
 
 describe('catalog store', () => {
-  it('derives available → downloaded → available across download and delete', async () => {
+  it('offers a book until downloaded, and again once its delete expires', async () => {
     const { store, lib, toast } = await fresh()
     await store.loadCatalog(fakeFetch())
     await lib.refreshLibrary()
@@ -48,12 +48,12 @@ describe('catalog store', () => {
     const p = store.downloadBook(a.id, { fetchImpl: fakeFetch() })
     expect(store.entryStatus(a).kind).toBe('downloading')
     expect(await p).toBe(true)
-    expect(store.entryStatus(a).kind).toBe('downloaded')
     expect(store.availableEntries().map((e) => e.slug)).toEqual(['b'])
 
     lib.trashBook(a.id)
     toast.dismissToast() // the Undo window expires
     await settle()
+    expect(store.availableEntries().map((e) => e.slug)).toEqual(['a', 'b'])
     expect(store.entryStatus(a).kind).toBe('available')
     // Nothing re-imports it behind the user's back.
     await store.loadCatalog(fakeFetch())
@@ -121,7 +121,7 @@ describe('catalog store', () => {
     expect(await store.downloadBook(b.id, { fetchImpl: f })).toBe(true)
     expect(lib.library.books.map((x) => x.id)).toEqual([sha(epubB)])
     // The entry now carries the live id, so it reads as downloaded rather than "update".
-    expect(store.entryStatus(store.catalog.entries[1]).kind).toBe('downloaded')
+    expect(store.availableEntries().map((e) => e.slug)).toEqual(['a'])
   })
 
   it('an older build of a book shows as an update and hands over its progress', async () => {
@@ -144,7 +144,7 @@ describe('catalog store', () => {
     expect(await db.getBookMeta(old.id)).toBeUndefined()
   })
 
-  it('a book in its Undo window is not offered; downloading it cancels the delete', async () => {
+  it('a book in its Undo window is not offered; downloading it does not cancel the delete', async () => {
     const { store, lib, toast } = await fresh()
     await store.loadCatalog(fakeFetch())
     await lib.refreshLibrary()
@@ -152,12 +152,14 @@ describe('catalog store', () => {
     await store.downloadBook(a.id, { fetchImpl: fakeFetch() })
     lib.trashBook(a.id)
     expect(lib.library.books).toEqual([])
-    expect(store.entryStatus(a).kind).toBe('downloaded')
     expect(store.availableEntries().map((e) => e.slug)).toEqual(['b'])
+    // Download all (or a stale tap) reaching it during the window leaves the delete standing.
     expect(await store.downloadBook(a.id)).toBe(true)
+    expect(lib.pending.has(a.id)).toBe(true)
     toast.dismissToast()
     await settle()
-    expect(lib.library.books.map((x) => x.id)).toEqual([a.id])
+    expect(lib.library.books).toEqual([])
+    expect(store.availableEntries().map((e) => e.slug)).toEqual(['a', 'b'])
   })
 
   it('an older build in its Undo window is never offered as an Update', async () => {
@@ -194,7 +196,7 @@ describe('catalog store', () => {
     expect(store.catalog.entries).toHaveLength(2)
   })
 
-  it('defers replacing an older build while it is open in the Reader', async () => {
+  it('defers replacing an older build while it is open in the Reader; a later reconcile finishes it', async () => {
     const { store, lib, nav } = await fresh()
     const libSvc = await import('../services/library')
     const db = await import('../services/storage/db')
@@ -206,17 +208,43 @@ describe('catalog store', () => {
     const supersede = vi.spyOn(libSvc, 'supersedeBook')
     nav.openReader(old.id)
     expect(await store.downloadBook(a.id, { fetchImpl: fakeFetch() })).toBe(true)
+    await store.reconcileSupersedes()
     expect(supersede).not.toHaveBeenCalled()
     expect(await db.getBookMeta(old.id)).toBeDefined()
     await db.putProgress({ bookId: old.id, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.5, updatedAt: 2 })
 
-    nav.openShelf()
-    await store.flushPendingSupersedes()
-    expect(supersede).toHaveBeenCalledExactlyOnceWith(old.id, a.id)
+    // Nothing is queued in memory: a relaunch (fresh modules) still finds the work.
+    vi.resetModules()
+    const store2 = await import('./catalog.svelte')
+    const lib2 = await import('./library.svelte')
+    const libSvc2 = await import('../services/library')
+    const supersede2 = vi.spyOn(libSvc2, 'supersedeBook')
+    await Promise.all([lib2.refreshLibrary(), store2.loadCatalog(fakeFetch())])
+    await store2.reconcileSupersedes()
+    expect(supersede2).toHaveBeenCalledExactlyOnceWith(old.id, a.id)
     expect(await db.getBookMeta(old.id)).toBeUndefined()
     expect((await db.getProgress(a.id))?.fraction).toBe(0.5)
+    expect(lib2.library.books.map((x) => x.id)).toEqual([a.id])
+    await store2.reconcileSupersedes() // idempotent
+    expect(supersede2).toHaveBeenCalledTimes(1)
+  })
+
+  it('a supersede that throws is retried on the next reconcile', async () => {
+    const { store, lib } = await fresh()
+    const libSvc = await import('../services/library')
+    const db = await import('../services/storage/db')
+    const meta = { title: 'A', author: '', language: 'ja', dir: 'rtl' as const }
+    const { book: old } = await libSvc.importEpub(new File([new Uint8Array([1, 2, 3])], 'a.epub'), { meta })
+    await store.loadCatalog(fakeFetch())
+    await lib.refreshLibrary()
+    const [a] = store.catalog.entries
+    const supersede = vi.spyOn(libSvc, 'supersedeBook').mockRejectedValueOnce(new Error('quota'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await store.downloadBook(a.id, { fetchImpl: fakeFetch() })).toBe(true)
+    expect(await db.getBookMeta(old.id)).toBeDefined()
+    await store.reconcileSupersedes()
+    expect(supersede).toHaveBeenCalledTimes(2)
+    expect(await db.getBookMeta(old.id)).toBeUndefined()
     expect(lib.library.books.map((x) => x.id)).toEqual([a.id])
-    await store.flushPendingSupersedes() // drained: runs once
-    expect(supersede).toHaveBeenCalledTimes(1)
   })
 })

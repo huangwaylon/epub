@@ -13,8 +13,8 @@ export const appearance = $state<{ resolved: ResolvedTheme }>({ resolved: 'light
 /** Keep in sync with the inline theme script in index.html. */
 const MIRROR_KEY = 'tsuzuri:settings'
 
-/** theme-color fallback before the stylesheet applies (dev injects CSS from JS). Mirrors
- *  app.css; keep in sync with index.html. */
+/** theme-color per theme (no style read needed). Mirrors app.css `--paper`; keep in sync
+ *  with index.html. */
 const PAPER: Record<ResolvedTheme, string> = { light: '#f6f3ec', sepia: '#f4ecd8', dark: '#16140f' }
 
 let hydrated = false
@@ -95,12 +95,11 @@ function applyTheme(): void {
   appearance.resolved = resolved
   const root = document.documentElement
   root.dataset.theme = resolved
-  const paper = getComputedStyle(root).getPropertyValue('--paper').trim() || PAPER[resolved]
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (!meta) {
     meta = document.createElement('meta')
     meta.name = 'theme-color'
     document.head.appendChild(meta)
   }
-  meta.content = paper
+  meta.content = PAPER[resolved]
 }

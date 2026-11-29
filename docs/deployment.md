@@ -68,7 +68,8 @@ bindings.) As a result:
 - App shell (JS/CSS/HTML), `manifest.webmanifest`, `sw.js` + Workbox runtime,
   `favicon.svg`, `icons/`, `splash/` (80 PNGs, ~500 KB).
 - `books/`: `catalog.json` + 6 cover `.webp`s (precached, ~170 KB) and the bundled `.epub`s
-  (~4.2 MB; **not** precached, fetched `NetworkOnly` when the user downloads one).
+  (~4.2 MB; **not** precached, and no SW route matches them, so a download goes straight to
+  the network and the bytes land in OPFS).
 - `kuromoji/dict/*.dat.gz` (11 files, ~11.9 MB). **Not** precached; runtime-cached in
   `kuromoji-ipadic-v2` on first use.
 - The precache is about 37 entries / ~640 KiB (`vite build` prints the exact figure). Precache

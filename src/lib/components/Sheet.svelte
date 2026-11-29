@@ -22,6 +22,7 @@
     anchor?: HTMLElement | null
     titleLang?: string
   } = $props()
+  const titleId = $props.id()
 
   function close() {
     open = false
@@ -96,7 +97,7 @@
     style="--max:{maxH};{popover && popPos ? `--pop-top:${popPos.top}px;--pop-right:${popPos.right}px` : ''}"
     role="dialog"
     aria-modal="true"
-    aria-label={title}
+    aria-labelledby={title ? titleId : undefined}
     tabindex="-1"
     onkeydown={trapTab}
     in:sheetMotion={{ intro: true, popover }}
@@ -107,7 +108,8 @@
     </div>
     {#if title}
       <header>
-        <h2 lang={titleLang}>{title}</h2>
+        <!-- Named by the heading, not an aria-label, so a Japanese title keeps its lang. -->
+        <h2 id={titleId} lang={titleLang}>{title}</h2>
         <button class="icon-btn close" onclick={close} aria-label="Close">
           <Icon name="x" size="sm" />
         </button>

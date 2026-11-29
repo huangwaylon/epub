@@ -52,12 +52,19 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
 
 const COVER_THUMB_WIDTH = 320
 
-/** Downscale a cover to a WebP thumbnail; returns the original on any failure. */
+/** Downscale a cover to a WebP thumbnail. A non-image (an EPUB 2 guide cover can be
+ *  cover.xhtml) or an undecodable image gives no cover, so the shelf draws its placeholder;
+ *  an SVG (not decodable here, but an <img> renders it) and any other failure keep the original. */
 async function thumbnailCover(blob: Blob | undefined): Promise<Blob | undefined> {
-  if (!blob || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return blob
+  if (!blob?.type.startsWith('image/')) return undefined
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return blob
   let bmp: ImageBitmap | undefined
   try {
     bmp = await createImageBitmap(blob)
+  } catch {
+    return blob.type === 'image/svg+xml' ? blob : undefined
+  }
+  try {
     const w = COVER_THUMB_WIDTH
     if (bmp.width <= w) return blob
     const h = Math.max(1, Math.round((bmp.height * w) / bmp.width))
@@ -68,7 +75,7 @@ async function thumbnailCover(blob: Blob | undefined): Promise<Blob | undefined>
   } catch {
     return blob
   } finally {
-    bmp?.close()
+    bmp.close()
   }
 }
 

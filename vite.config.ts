@@ -76,7 +76,7 @@ export default defineConfig(({ command, isPreview }) => {
           clientsClaim: true,
           // App shell, plus the bundled-book catalog and its cover thumbnails (~170 KB) so the
           // shelf lists them offline. Manifest icons and splash screens are fetched by the OS
-          // at install; the bundled EPUBs are downloaded on request (runtime route below).
+          // at install.
           globPatterns: [
             '**/*.{js,css,html}',
             'favicon.svg',
@@ -84,21 +84,15 @@ export default defineConfig(({ command, isPreview }) => {
             'books/catalog.json',
             'books/*.webp',
           ],
-          // The IPADIC dict is runtime-cached (below). The foliate loaders are unreachable
-          // (EPUB only, no TTS/search; fflate is MOBI's); the `foliate-` prefix comes from
-          // chunkFileNames.
-          globIgnores: ['**/kuromoji/**', 'assets/foliate-{mobi,fflate,fb2,comic-book,tts,search}-*.js'],
+          // The IPADIC dict is runtime-cached (below). foliate's TTS and search chunks are
+          // unreachable (no read-aloud or search UI); the `foliate-` prefix comes from chunkFileNames.
+          globIgnores: ['**/kuromoji/**', 'assets/foliate-{tts,search}-*.js'],
           navigateFallback: `${base}index.html`,
           cleanupOutdatedCaches: true,
           // Deliberately NO expiration (age or maxEntries): the dict is an all-or-nothing
           // shard set, and evicting one shard leaves a partial dict that builds no trie.
+          // Bundled EPUBs are deliberately uncached: no route matches, so they bypass the SW (the bytes go to OPFS).
           runtimeCaching: [
-            {
-              // Bundled EPUBs: the bytes are stored in OPFS by importEpub, so a Cache API copy
-              // would only double the storage. Offline, the fetch fails and the shelf says so.
-              urlPattern: /\/books\/[^/]+\.epub$/,
-              handler: 'NetworkOnly',
-            },
             {
               urlPattern: /\/kuromoji\/dict\/.*\.dat\.gz$/,
               handler: 'CacheFirst',

@@ -22,27 +22,12 @@ export interface CatalogEntry {
   translation?: { lang: string; coverage: number }
 }
 
-export type EntryStatus =
-  | { kind: 'available' }
-  /** An older build of this book (same slug, different bytes) is in the library. */
-  | { kind: 'update' }
-  | { kind: 'downloading'; progress: number }
-  | { kind: 'downloaded' }
-  | { kind: 'error'; message: string }
-
 /** In-flight or failed download state, keyed by entry id (the store keeps these). */
 export type Job = { kind: 'downloading'; progress: number } | { kind: 'error'; message: string }
 
-/** Being in the library wins over any stale job; otherwise the job, else update/available. */
-export function deriveStatus(
-  entry: CatalogEntry,
-  libraryIds: ReadonlySet<string>,
-  job?: Job,
-  outdated = false,
-): EntryStatus {
-  if (libraryIds.has(entry.id)) return { kind: 'downloaded' }
-  return job ?? (outdated ? { kind: 'update' } : { kind: 'available' })
-}
+/** Status of an entry not in the library. `update`: an older build of this book (same slug,
+ *  different bytes) is in the library. */
+export type EntryStatus = Job | { kind: 'available' } | { kind: 'update' }
 
 /** The catalog slug a library book came from. Books downloaded before `slug` was recorded
  *  are recognised by their file name (`<slug>.epub`). */
