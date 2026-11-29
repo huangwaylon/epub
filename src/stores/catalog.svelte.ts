@@ -36,7 +36,9 @@ export function loadCatalog(fetchImpl?: typeof fetch): Promise<void> {
       catalog.error = null
       if (navigator.onLine)
         fetchCatalog(fetchImpl, { fresh: true }).then(
-          (live) => void (catalog.entries = live),
+          (live) => {
+            catalog.entries = live
+          },
           () => {},
         )
     })
