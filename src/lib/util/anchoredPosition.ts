@@ -23,6 +23,29 @@ export interface PlaceOpts {
   prefer?: 'before' | 'after'
 }
 
+/** Gap, base margin, the margins plus safe-area insets, and the viewport. */
+function bounds(opts: PlaceOpts) {
+  const gap = opts.gap ?? 12
+  const base = opts.margin ?? 10
+  const ins = safeInsets()
+  const { w: vw, h: vh } = viewportSize()
+  return {
+    gap,
+    base,
+    mTop: base + ins.top,
+    mBottom: base + ins.bottom,
+    mLeft: base + ins.left,
+    mRight: base + ins.right,
+    vw,
+    vh,
+  }
+}
+
+/** Which sides of a 縦書き column a `w`-wide card fits beside. */
+function sideFits(rect: AnchorRect, w: number, b: ReturnType<typeof bounds>) {
+  return { left: rect.left - b.gap - w >= b.mLeft, right: rect.right + b.gap + w <= b.vw - b.mRight }
+}
+
 /** Centre on `centerX`, prefer above the anchor, flip below when it doesn't fit, clamp. */
 export function placeAnchored(
   centerX: number,
@@ -32,14 +55,7 @@ export function placeAnchored(
   h: number,
   opts: PlaceOpts = {},
 ): { left: number; top: number } {
-  const gap = opts.gap ?? 12
-  const base = opts.margin ?? 10
-  const ins = safeInsets()
-  const mTop = base + ins.top
-  const mBottom = base + ins.bottom
-  const mLeft = base + ins.left
-  const mRight = base + ins.right
-  const { w: vw, h: vh } = viewportSize()
+  const { gap, base, mTop, mBottom, mLeft, mRight, vw, vh } = bounds(opts)
 
   let left = centerX - w / 2
   left = Math.max(mLeft, Math.min(vw - w - mRight, left))
@@ -81,17 +97,9 @@ export function placeNearWord(
   opts: PlaceOpts = {},
 ): { left: number; top: number } {
   if (!vertical) return placeAnchored((rect.left + rect.right) / 2, rect.top, rect.bottom, w, h, opts)
-  const gap = opts.gap ?? 12
-  const base = opts.margin ?? 10
-  const ins = safeInsets()
-  const mTop = base + ins.top
-  const mBottom = base + ins.bottom
-  const mLeft = base + ins.left
-  const mRight = base + ins.right
-  const { w: vw, h: vh } = viewportSize()
-
-  const fitsLeft = rect.left - gap - w >= mLeft
-  const fitsRight = rect.right + gap + w <= vw - mRight
+  const b = bounds(opts)
+  const { gap, mTop, mBottom, mLeft, mRight, vw, vh } = b
+  const { left: fitsLeft, right: fitsRight } = sideFits(rect, w, b)
   let left: number
   if (fitsRight && (opts.prefer !== 'before' || !fitsLeft)) left = rect.right + gap
   else if (fitsLeft) left = rect.left - gap - w
@@ -107,14 +115,12 @@ export function placeNearWord(
 /** The tallest card `placeNearWord` can place without covering the word: beside a 縦書き
  *  column that fits, the full height; else the room above / below (`prefer`) or the larger. */
 export function roomNearWord(rect: AnchorRect, w: number, vertical: boolean, opts: PlaceOpts = {}): number {
-  const gap = opts.gap ?? 12
-  const base = opts.margin ?? 10
-  const ins = safeInsets()
-  const { w: vw, h: vh } = viewportSize()
-  const mTop = base + ins.top
-  const mBottom = base + ins.bottom
-  if (vertical && (rect.left - gap - w >= base + ins.left || rect.right + gap + w <= vw - base - ins.right))
-    return vh - mTop - mBottom
+  const b = bounds(opts)
+  const { gap, mTop, mBottom, vh } = b
+  if (vertical) {
+    const fits = sideFits(rect, w, b)
+    if (fits.left || fits.right) return vh - mTop - mBottom
+  }
   const above = rect.top - mTop - gap
   const below = vh - mBottom - rect.bottom - gap
   return opts.prefer === 'before' ? above : opts.prefer === 'after' ? below : Math.max(above, below)

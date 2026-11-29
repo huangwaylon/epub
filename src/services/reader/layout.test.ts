@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { layoutFor, VERTICAL_MAX_LINES } from './layout'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { layoutFor, screenMin, VERTICAL_MAX_LINES } from './layout'
 
 const VIEWPORTS: [number, number][] = [
   [1194, 834],
@@ -15,20 +15,34 @@ const cases = VIEWPORTS.flatMap(([w, h]) =>
   FONT.flatMap((fontScale) => MARGIN.map((marginScale) => ({ w, h, fontScale, marginScale, lineHeight: 1.9 }))),
 )
 
+describe('screenMin', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is the short screen side in either orientation', () => {
+    expect(screenMin({ width: 834, height: 1194 } as Screen)).toBe(834)
+    expect(screenMin({ width: 1194, height: 834 } as Screen)).toBe(834)
+  })
+
+  it('falls back to the window when the screen has no size', () => {
+    vi.stubGlobal('innerWidth', 1440)
+    vi.stubGlobal('innerHeight', 900)
+    expect(screenMin({ width: 0, height: 0 } as Screen)).toBe(900)
+    expect(screenMin(undefined)).toBe(900)
+  })
+})
+
 describe('layoutFor — viewport × fontScale × marginScale matrix', () => {
   it.each(cases)('$w×$h font $fontScale margin $marginScale', ({ w, h, ...s }) => {
-    const screenMin = Math.min(w, h)
+    const short = Math.min(w, h)
     const em = 16 * s.fontScale
     const line = em * s.lineHeight
     for (const vertical of [false, true]) {
-      const L = layoutFor(s, screenMin, { vertical })
+      const L = layoutFor(s, short, { vertical })
       // Margin: 44–72px base, scaled; gap 3–12%.
       expect(L.margin).toBeGreaterThanOrEqual(Math.round(44 * s.marginScale))
       expect(L.margin).toBeLessThanOrEqual(Math.round(72 * s.marginScale))
       expect(L.gap).toBeGreaterThanOrEqual(3)
       expect(L.gap).toBeLessThanOrEqual(12)
-      // Stable across rotation: only the short screen side counts.
-      expect(layoutFor(s, Math.min(h, w), { vertical })).toEqual(L)
       if (vertical) {
         expect(L.columns).toBe(1)
         // The page (min(block, available width)) never holds more than 36 lines.

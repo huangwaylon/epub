@@ -67,10 +67,6 @@ export function setHighlightPainter(bookId: string, paint: ((cfi: string) => voi
   else if (painter?.bookId === bookId) painter = null
 }
 
-export function isHighlighted(cfi: string): boolean {
-  return highlightsByCFI.has(cfi)
-}
-
 export function highlightAt(cfi: string): Annotation | undefined {
   return highlightsByCFI.get(cfi)?.[0]
 }

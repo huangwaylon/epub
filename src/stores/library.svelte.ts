@@ -59,12 +59,15 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
   const list = all.filter(isEpub)
   const skipped = all.filter((f) => !isEpub(f)).map((f) => f.name)
   const failed: string[] = []
+  const restored: string[] = []
   let dupes = 0
   library.importing += list.length
   try {
     for (const file of list) {
       try {
-        if ((await importEpub(file)).existed) dupes += 1
+        const res = await importEpub(file)
+        if (res.restored) restored.push(res.book.title)
+        else if (res.existed) dupes += 1
         if (list.length > 1) void refreshLibrary()
       } catch (err) {
         failed.push(file.name)
@@ -85,6 +88,7 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
     )
   if (skipped.length) msg.push(`${quoted(skipped)} ${skipped.length === 1 ? 'isn’t an EPUB' : 'aren’t EPUBs'}.`)
   if (msg.length) showToast({ message: msg.join(' '), duration: 6000 })
+  else if (restored.length) showToast({ message: `Restored ${quoted(restored)}` })
   else if (dupes) showToast({ message: dupes === 1 ? 'Already in your library' : `${dupes} books already in your library` })
 }
 

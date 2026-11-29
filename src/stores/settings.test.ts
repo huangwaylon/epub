@@ -49,3 +49,16 @@ describe('settings migration', () => {
     expect((await load()).settings.showEnglish).toBe(false)
   })
 })
+
+describe('hydration', () => {
+  it('a change made before the stored settings load wins over them, and is persisted', async () => {
+    db.saved = { fontScale: 1.4, showEnglish: false }
+    const store = await import('./settings.svelte')
+    const init = store.initSettings()
+    store.updateSettings({ fontScale: 0.9 })
+    await init
+    expect(store.settings.fontScale).toBe(0.9)
+    expect(store.settings.showEnglish).toBe(false) // untouched keys still hydrate
+    expect(db.writes.at(-1)).toMatchObject({ fontScale: 0.9 })
+  })
+})

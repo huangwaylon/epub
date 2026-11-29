@@ -63,13 +63,15 @@ function fakeRange(sc: Node, so: number, ec: Node = sc, eo: number = so): any {
       r.endContainer = n
       r.endOffset = o
     },
-    setStartBefore() {},
-    setStartAfter() {},
-    setEndBefore() {},
-    setEndAfter() {},
+    // As in the DOM: a boundary in the parent, at the node's index (after: index + 1).
+    setStartBefore: (n: Node) => r.setStart(n.parentNode, indexIn(n)),
+    setStartAfter: (n: Node) => r.setStart(n.parentNode, indexIn(n) + 1),
+    setEndBefore: (n: Node) => r.setEnd(n.parentNode, indexIn(n)),
+    setEndAfter: (n: Node) => r.setEnd(n.parentNode, indexIn(n) + 1),
   }
   return r
 }
+const indexIn = (n: Node) => Array.prototype.indexOf.call(n.parentNode!.childNodes, n)
 
 function withRanges(doc: Document): Document {
   ;(doc as any).createRange = () => fakeRange(doc.documentElement, 0)
@@ -153,6 +155,17 @@ describe('CFIs ignore .tsuzuri-en (TSUZURI PATCH 5)', () => {
     expect(r.startContainer).toBe(textStarting(translated, '明日'))
     expect(r.startOffset).toBe(2)
     expect(r.endOffset).toBe(4)
+  })
+
+  it('element-step indices 0 and n+2 resolve to boundaries around the element', () => {
+    // <body> holds two <p>: its child indices run 0 (before) … 6 (after).
+    const r = CFI.toRange(translated, CFI.parse('epubcfi(/4,/0,/6)'))
+    const html = translated.documentElement
+    const body = translated.getElementsByTagName('body')[0]
+    expect(r.startContainer).toBe(html)
+    expect(html.childNodes[r.startOffset]).toBe(body)
+    expect(r.endContainer).toBe(html)
+    expect(r.endOffset).toBe(r.startOffset + 1)
   })
 
   it('a start (or point) inside English moves forward to the text after it', () => {

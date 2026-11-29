@@ -30,7 +30,8 @@ async function fresh() {
   const store = await import('./catalog.svelte')
   const lib = await import('./library.svelte')
   const toast = await import('./toast.svelte')
-  return { store, lib, toast }
+  const nav = await import('./nav.svelte')
+  return { store, lib, toast, nav }
 }
 
 beforeEach(() => vi.unstubAllGlobals())
@@ -106,6 +107,7 @@ describe('catalog store', () => {
 
   it('retries a checksum mismatch once against the live catalog (stale precache)', async () => {
     const { store, lib } = await fresh()
+    vi.stubGlobal('navigator', { onLine: false }) // no background revalidation pre-empts the retry
     const stale = entries.map((e) => (e.slug === 'b' ? { ...e, id: sha(epubA).replace(/^./, '0') } : e))
     const f = vi.fn(async (url: string) => {
       if (url.includes('catalog.json?v=')) return new Response(JSON.stringify(entries))
@@ -115,6 +117,7 @@ describe('catalog store', () => {
     await store.loadCatalog(f)
     await lib.refreshLibrary()
     const b = store.catalog.entries[1]
+    expect(b.id).not.toBe(sha(epubB))
     expect(await store.downloadBook(b.id, { fetchImpl: f })).toBe(true)
     expect(lib.library.books.map((x) => x.id)).toEqual([sha(epubB)])
     // The entry now carries the live id, so it reads as downloaded rather than "update".
@@ -168,5 +171,52 @@ describe('catalog store', () => {
     expect(store.entryStatus(a).kind).toBe('update')
     lib.trashBook(old.id)
     expect(store.entryStatus(a).kind).toBe('available')
+  })
+
+  it('revalidates the precached catalog in the background when online', async () => {
+    const { store } = await fresh()
+    const stale = entries.map((e) => (e.slug === 'b' ? { ...e, id: '0'.repeat(64) } : e))
+    const f = vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.includes('catalog.json?v=') ? entries : stale)),
+    ) as unknown as typeof fetch
+    await store.loadCatalog(f)
+    await settle()
+    expect(store.catalog.entries[1].id).toBe(sha(epubB))
+  })
+
+  it('offline: the precached catalog is used without a fresh fetch', async () => {
+    const { store } = await fresh()
+    vi.stubGlobal('navigator', { onLine: false })
+    const f = fakeFetch()
+    await store.loadCatalog(f)
+    await settle()
+    expect((f as any).mock.calls.map(([u]: [string]) => u)).toEqual([expect.stringMatching(/catalog\.json$/)])
+    expect(store.catalog.entries).toHaveLength(2)
+  })
+
+  it('defers replacing an older build while it is open in the Reader', async () => {
+    const { store, lib, nav } = await fresh()
+    const libSvc = await import('../services/library')
+    const db = await import('../services/storage/db')
+    const meta = { title: 'A', author: '', language: 'ja', dir: 'rtl' as const }
+    const { book: old } = await libSvc.importEpub(new File([new Uint8Array([1, 2, 3])], 'a.epub'), { meta })
+    await store.loadCatalog(fakeFetch())
+    await lib.refreshLibrary()
+    const [a] = store.catalog.entries
+    const supersede = vi.spyOn(libSvc, 'supersedeBook')
+    nav.openReader(old.id)
+    expect(await store.downloadBook(a.id, { fetchImpl: fakeFetch() })).toBe(true)
+    expect(supersede).not.toHaveBeenCalled()
+    expect(await db.getBookMeta(old.id)).toBeDefined()
+    await db.putProgress({ bookId: old.id, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.5, updatedAt: 2 })
+
+    nav.openShelf()
+    await store.flushPendingSupersedes()
+    expect(supersede).toHaveBeenCalledExactlyOnceWith(old.id, a.id)
+    expect(await db.getBookMeta(old.id)).toBeUndefined()
+    expect((await db.getProgress(a.id))?.fraction).toBe(0.5)
+    expect(lib.library.books.map((x) => x.id)).toEqual([a.id])
+    await store.flushPendingSupersedes() // drained: runs once
+    expect(supersede).toHaveBeenCalledTimes(1)
   })
 })

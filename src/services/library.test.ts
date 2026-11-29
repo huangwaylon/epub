@@ -66,10 +66,15 @@ describe('importEpub', () => {
     const { book: meta } = await lib.importEpub(epub())
     await blobs.deleteBook(meta.id)
     expect(await blobs.hasBook(meta.id)).toBe(false)
+    const put = vi.spyOn(blobs, 'putBook')
     const again = await lib.importEpub(epub())
-    expect(again.existed).toBe(true)
+    expect(again.restored).toBe(true)
+    expect(put).toHaveBeenCalledTimes(1)
     expect(again.book.id).toBe(meta.id)
     expect(await blobs.hasBook(meta.id)).toBe(true)
+    put.mockRestore()
+    // Bytes present: a plain duplicate.
+    expect(await lib.importEpub(epub())).toMatchObject({ existed: true, restored: false })
   })
 
   it('rolls the bytes back when the metadata write fails', async () => {
@@ -140,7 +145,6 @@ describe('deferred delete', () => {
     const { IDBFactory } = await import('fake-indexeddb')
     globalThis.indexedDB = new IDBFactory()
     vi.stubGlobal('navigator', {})
-    vi.stubGlobal('$state', <T>(v: T) => v) // rune stores outside the Svelte compiler
     vi.resetModules()
     const view = await import('../vendor/foliate-js/view.js')
     ;(view.makeBook as any).mockResolvedValue({ metadata: { title: 'Cat' }, sections: [{}] })
@@ -201,6 +205,15 @@ describe('deferred delete', () => {
     expect(ids(store)).toEqual([id])
   })
 
+  it('re-importing a book whose bytes were evicted says Restored, not Already in your library', async () => {
+    const { store, toast, blobs, id } = await fresh()
+    await blobs.deleteBook(id)
+    await store.importFiles([cat()])
+    expect(toast.toast.current?.message).toBe('Restored “Cat”')
+    await store.importFiles([cat()])
+    expect(toast.toast.current?.message).toBe('Already in your library')
+  })
+
   it('a re-import racing an in-flight purge waits it out and keeps the book', async () => {
     const { store, blobs, id } = await fresh()
     const lib = await import('./library')
@@ -214,9 +227,8 @@ describe('deferred delete', () => {
   })
 })
 
-describe('import error toast', () => {
+describe('import toasts', () => {
   it('names up to three failed files, then +N more', async () => {
-    vi.stubGlobal('$state', <T>(v: T) => v)
     vi.stubGlobal('navigator', {})
     vi.resetModules()
     const view = await import('../vendor/foliate-js/view.js')

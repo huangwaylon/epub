@@ -13,7 +13,15 @@
   import Sheet from '../components/Sheet.svelte'
   import StateMessage from '../components/StateMessage.svelte'
   import BookCover from './BookCover.svelte'
-  import { catalog, loadCatalog, entryStatus, availableEntries, downloadBook, downloadAll } from '../../stores/catalog.svelte'
+  import {
+    catalog,
+    loadCatalog,
+    entryStatus,
+    availableEntries,
+    downloadBook,
+    downloadAll,
+    flushPendingSupersedes,
+  } from '../../stores/catalog.svelte'
   import { bookUrl, type CatalogEntry } from '../../services/catalog'
 
   function fmtSize(n: number): string {
@@ -31,7 +39,8 @@
     settingsComp = loadSettings()
   }
 
-  onMount(() => void Promise.all([refreshLibrary(), loadCatalog()]))
+  // Mounting means the Reader has closed: apply updates deferred while their old copy was open.
+  onMount(() => void Promise.all([refreshLibrary(), loadCatalog(), flushPendingSupersedes()]))
 
   const empty = $derived(library.books.length === 0 && library.importing === 0)
   const available = $derived(library.loading ? [] : availableEntries())
@@ -226,7 +235,7 @@
   onchange={pick}
 />
 
-<Sheet open={menuFor !== null} title={menuFor?.title} onclose={() => (menuFor = null)}>
+<Sheet open={menuFor !== null} title={menuFor?.title} titleLang="ja" onclose={() => (menuFor = null)}>
   {#if menuFor}
     {@const b = menuFor}
     <div class="menu">

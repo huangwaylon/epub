@@ -150,11 +150,39 @@ describe('roomNearWord', () => {
   })
 })
 
+describe('roomNearWord ↔ placeNearWord', () => {
+  it('assumes side placement exactly when placeNearWord places beside the column', () => {
+    const geometries: [number, number, number][] = [
+      [1194, 834, 340],
+      [834, 1194, 340],
+      [393, 852, 369],
+      [852, 393, 340],
+    ]
+    for (const [vw, vh, w] of geometries) {
+      win.innerWidth = vw
+      win.innerHeight = vh
+      for (let x = 0; x < vw; x += 37) {
+        const col = { left: x, top: 200, right: x + 24, bottom: 260 }
+        for (const prefer of [undefined, 'before', 'after'] as const) {
+          const opts = { gap: 16, margin: 12, prefer }
+          const h = 100
+          const p = placeNearWord(col, w, h, true, opts)
+          const beside = p.left + w <= col.left || p.left >= col.right
+          expect(roomNearWord(col, w, true, opts) === vh - 24, `${vw}x${vh} x=${x} ${prefer}`).toBe(beside)
+        }
+      }
+    }
+  })
+})
+
 describe('placement defaults', () => {
   const word = { left: 600, top: 300, right: 624, bottom: 372 }
 
-  it("horizontal: the card's initial prefer 'after' goes below even with room above", () => {
-    expect(placeNearWord(word, 300, 160, false, { gap: 16, prefer: 'after' }).top).toBe(372 + 16)
+  it("with no preference: above in horizontal text, right of a column; a 'before' lock falls back to the side that fits", () => {
+    expect(placeNearWord(word, 300, 160, false, { gap: 16 }).top).toBe(300 - 160 - 16)
+    expect(placeNearWord(word, 300, 160, true, { gap: 16 }).left).toBe(624 + 16)
+    const nearLeft = { left: 100, top: 300, right: 124, bottom: 372 } // no room on the left
+    expect(placeNearWord(nearLeft, 300, 160, true, { gap: 16, prefer: 'before' }).left).toBe(124 + 16)
   })
 
   it('vertical: a multi-column selection gets a toolbar beside it, horizontally disjoint', () => {

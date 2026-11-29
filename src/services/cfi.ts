@@ -69,10 +69,3 @@ export function byReadingOrder<T extends { cfi: string }>(items: readonly T[]): 
     return !a || !b ? (a ? -1 : b ? 1 : 0) : cmp(a, b)
   })
 }
-
-/** Spine index from a CFI's `/6/N[id]!` step. */
-export function spineIndexOf(cfi: string): number | undefined {
-  const m = /^epubcfi\(\/6\/(\d+)(?:\[[^\]]*\])?!/.exec(cfi)
-  const n = m ? Number(m[1]) : NaN
-  return n >= 2 && n % 2 === 0 ? n / 2 - 1 : undefined
-}
