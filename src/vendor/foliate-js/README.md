@@ -1,5 +1,7 @@
 # foliate-js
 
+> **Vendored copy in Tsuzuri:** EPUB only. The MOBI/KF8, FB2, CBZ and PDF loaders (and fflate) are removed, and local changes are marked `TSUZURI PATCH (n)` — see [docs/reader-engine.md §1](../../../docs/reader-engine.md). The upstream README below is unchanged.
+
 Library for rendering e-books in the browser.
 
 Features:
