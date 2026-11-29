@@ -78,7 +78,7 @@ Stored as OPFS `books/<id>.epub`.
    the file (large EPUBs can OOM an iPad tab). A different hash than `expectedId` throws
    `ChecksumError` before anything is stored.
 2. **Dedupe:** an existing meta row gets its bytes restored if missing and `lastOpenedAt`
-   bumped (a pending delete is cancelled). The reader's open-error state relies on this.
+   bumped (cancels a pending delete); the reader's open-error state relies on this.
 3. `Promise.all([putBook(id, file), meta ?? parseMeta(file)])`. With `meta` foliate is not
    loaded. `parseMeta` imports foliate's `makeBook` dynamically and never throws (falls back to
    the file-name title, no cover); an empty or unreadable package throws `ImportError` (no
@@ -88,11 +88,9 @@ Stored as OPFS `books/<id>.epub`.
 4. `putBookMeta`. If step 3 or 4 throws, `deleteBook(id)` rolls back the bytes (after the
    byte write settles).
 
-**Deferred delete.** `trashBook(id)` adds the id to `pendingDelete` (hidden from
-`listBooks` at once) behind a coalescing Undo toast; Undo or a re-import keeps it, expiry runs
-`purgeBook` (bytes first, rows last, so a crash midway leaves a re-importable row). No purge on
-`pagehide` (a reload fires it). `supersedeBook(old, new)` = `moveBookData` + an immediate purge
-(no Undo: nothing the user made is lost). The `library`
+**Deferred delete.** `trashBook(id)` hides the id (`pendingDelete`) behind an Undo toast; Undo
+or a re-import keeps it, expiry runs `purgeBook` (bytes first, rows last; never on `pagehide`).
+`supersedeBook(old, new)` = `moveBookData` + an immediate purge (nothing the user made is lost). The `library`
 store surfaces failures in `library.importError`, because a standalone iOS PWA has no
 visible console.
 

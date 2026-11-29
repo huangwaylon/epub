@@ -77,20 +77,17 @@ destroy; tree-shaken from production.
 `PointerEvent`s (`isPrimary: true`) on the content document at iframe-local coordinates;
 host-margin gestures go on the `<foliate-view>` element. Compare `ex.text[ex.tapOffset]` with
 the glyph under the point; a probe on furigana should resolve to the ruby base, and `null` is
-a dead tap. Synthetic swipes skip the browser's touch pipeline; `realTap`/`realSwipe` (CDP
-touch) don't.
+a dead tap. Synthetic gestures skip the browser's touch pipeline; `realTap`/`realSwipe` don't.
 
 ### Scripted checks (`scripts/e2e/`)
 
-`lib.mjs` is the one harness (puppeteer-core, not a dependency: `npm i --no-save
-puppeteer-core`; system Chrome). `serve('dev' | 'preview')` starts Vite; `launch(device, url,
-{profile, from})` uses a fresh profile, or a persistent one under `/tmp/tsz-prof/<profile>`
-cloned from `from` (a profile with books and the dictionary; `null` = empty; data belongs
-to its origin). Devices: `ipad` 1210×834, `ipad-1194`, `ipad-portrait`, `iphone` 393×852,
-`iphone-landscape`, `iphone-se`, `desktop` (mouse). Helpers: `openBookByTitle`,
-`visibleGlyphs`, `tap`, `swipe` (dx > 0 = finger right, advances a vertical-rl book),
-`realTap`, `realSwipe`, `location`, `logs`, `setDevice` (rotate live), `shot`. Chromium only:
-flag anything WebKit may do differently.
+`lib.mjs` is the one harness (puppeteer-core + system Chrome). `serve('dev' | 'preview')`
+starts Vite; `launch(device, url, {profile, from})` uses a fresh profile, or a persistent one
+under `/tmp/tsz-prof/<profile>` cloned from `from` (`null` = empty; data belongs to its
+origin). Devices: `ipad` 1210×834, `ipad-1194`, `ipad-portrait`, `iphone` 393×852,
+`iphone-landscape`, `iphone-se`, `desktop`. Helpers: `openBookByTitle`, `visibleGlyphs`, `tap`,
+`swipe` (dx > 0 advances vertical-rl), `realTap`, `realSwipe`, `location`, `logs`, `setDevice`,
+`shot`. Chromium only: flag anything WebKit may do differently.
 
 | Script | Checks |
 | --- | --- |

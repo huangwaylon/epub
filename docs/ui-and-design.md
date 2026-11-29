@@ -50,21 +50,17 @@ default): `--paper`, `--paper-raised`, `--ink`, `--ink-soft`, `--ink-faint` (≥
 near-black: white on its accent is 2.7:1), `--control-track`, `--control-active`, `--danger`,
 `--scrim`, `--glass-edge`, plus `color-scheme`.
 
-**Highlights are one colour:** `HIGHLIGHT_HEX` (`services/types.ts`) everywhere; no colour picker.
-The card's open Translation marks its unit with a `--unit-mark` underline (`::highlight(tz-unit)`,
-no wash), so it never reads as `::selection` (`--accent-soft`) or a saved highlight.
+**Highlights are one colour** (`HIGHLIGHT_HEX`); the card's open Translation underlines its unit
+(`::highlight(tz-unit)`, `--unit-mark`), never mistaken for `::selection` or a highlight.
 
-**Materials** — two, never mixed: **glass** (`.glass`: `--glass-bg` + backdrop blur +
-`--glass-shadow`) on the reader's two chrome bars **only** (they hide on every turn;
-`backdrop-filter` re-samples each frame); **opaque paper** (`--paper-raised` + `--glass-edge`
-hairline + `--shadow-2`/`--shadow-3`) on everything carrying text: card, selection toolbar,
-toast, sheets, Display popover, scrubber bubble, the shelf `EN` badge.
+**Materials**, never mixed: **glass** (`.glass`) on the reader's two bars **only** (they hide
+on every turn; `backdrop-filter` re-samples each frame); **opaque paper** (`--paper-raised` +
+`--glass-edge` + `--shadow-2`/`-3`) on everything carrying text (card, toolbar, toast, sheets,
+popover, scrubber bubble, shelf `EN` badge).
 
-**Layer stack** (`--z-*`): ribbon 12 < readout (`.page-pct`) 15 < bars 20 < overlay
-(`LoadingScreen`, open-error) 30 < scrim 40 < sheet 41 < toast 45 < popup 50 (card and
-selection toolbar: one overlay slot, never together; `dismissOverlay()` closes both). The
-"Use horizontal" and catalog toasts may sit under an open card (it closes on any tap). While a
-sheet is open the page behind it is `inert`; sheets, card and toolbar are its siblings.
+**Layer stack** (`--z-*`): ribbon 12 < readout 15 < bars 20 < overlay (loading, errors) 30 <
+scrim 40 < sheet 41 < toast 45 < popup 50 (card and selection toolbar: one slot, closed by
+`dismissOverlay()`; a toast may sit under an open card). An open sheet makes the page `inert`.
 
 **Theme resolution:** `applyTheme()` (internal to the settings store, run by `initSettings`/`updateSettings`) resolves `'auto'` against
 `prefers-color-scheme` (live), sets `<html data-theme>`, publishes `appearance.resolved`, and
@@ -92,8 +88,7 @@ Under reduced motion all CSS animation/transition durations collapse and loaders
 | `.skeleton` | Pulsing placeholder block. |
 | `.settings-stack` / `-section` / `-h` / `-row` / `-hint` | Shared section layout of both settings sheets. |
 
-Global keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (small rise + scale-in,
-used by `SelectionToolbar` and the scrubber bubble).
+Global keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (toolbar, scrubber bubble).
 
 ## 4. Components
 
@@ -107,7 +102,7 @@ used by `SelectionToolbar` and the scrubber bubble).
 | `components/Toast` | `message`, `actionLabel?`, `onaction?`, `ondismiss?` | Opaque pill, `role="status"`, centred, wraps to 2 lines (the action never wraps); `--toast-lift` clears the reader's bottom bar; fades while scrubbing; top-under-sheet on phones. |
 | `components/ToastHost` | — | Mounted by `App`. One toast at a time; `showUndo` coalesces; ⌘/Ctrl-Z runs a toast labelled **Undo**. App toasts win over the PWA prompts. |
 | `components/StateMessage`, `components/DictProgress` | icon/title/body/actions; `compact?`, `ondownload?` | Error/empty states (reader open error, shelf); every dictionary download phase (shelf Settings and the card). |
-| `components/LoadingScreen` | `title?`, `onback?` | Serif title over an indeterminate bar, fading in after 0.25s; used by `App` (reader chunk loading) and `Reader` (book opening). |
+| `components/LoadingScreen` | `title?`, `onback?` | Serif title over an indeterminate bar (fades in after 0.25s); reader chunk and book opening. |
 | `library/Shelf` | — | Header (Settings + Import `icon-btn`s), cover grid with progress rings and `NN%`/New/Finished, skeleton cards while importing. A `…` button (always on touch), long-press or right-click → book sheet (Read / Remove with Undo). **Included books** below: bundled entries not in the library, each card one button with the catalog cover, an `EN`/`EN NN%` badge (translation coverage) and a pill: size, **Update** (an older build is in the library), spinner + `NN%`, or **Retry** + message; **Download all · size** in the header. Empty library + bundled books → a compact intro card (covers stay above the fold on a landscape phone). Settings sheet lazy-loads `ShelfSettings`. |
 | `library/BookCover` | `book` (`id`, `title`, `author`, `cover?`), `src?` | Cover blob via object URL (revoked on cleanup), or `src` as-is (catalog thumbnail), or a hue-from-id placeholder; 2:3. |
 | `library/ShelfSettings` | — | `DictProgress`, theme picker (`THEME_OPTIONS`), About (storage, version, credits). |

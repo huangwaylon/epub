@@ -277,13 +277,11 @@ and a click on a bar that appeared under the finger within 450 ms. A tap on a ba
 hides the bars.
 
 **Keys** (`onKey`, window + forwarded from content documents). With a card open: Esc closes;
-`t` toggles its Translation (no-op without one); `e` closes it and toggles show-all; Tab /
-Shift-Tab, bare modifiers and Cmd/Ctrl-C pass through (selected `.tr-text` copies); Cmd/Ctrl-Z
-undoes first; every other key only dismisses (`t`/`e` are handled before the "focus is in the
-card" early return). Otherwise: ←/→ turn that way, ↑/↓/PgUp/PgDn and Space/Shift-Space turn in
-reading order (a held key that dismissed doesn't turn on repeats), `e` toggles show-all (book
-has English), Esc dismisses or toggles the bars, Tab focuses the card or shows hidden bars.
-Ignored before ready, with a modifier, while a sheet is open (the page is `inert`), in a field.
+`t` toggles its Translation; `e` closes it and toggles show-all (both handled before the
+focus-in-card early return); Tab, bare modifiers and Cmd/Ctrl-C pass through; Cmd/Ctrl-Z undoes
+first; any other key only dismisses. Otherwise ←/→ turn that way, ↑/↓/PgUp/PgDn/Space turn in
+reading order (a held key that dismissed doesn't repeat-turn), `e` toggles show-all, Esc
+toggles the bars, Tab shows them. Ignored with a modifier, while a sheet is open, in a field.
 
 **`DefineSession`** (one keyed lookup at a time; `state` is the e2e view):
 `define`/`showHighlight` → `#show` (anchor, vertical, the unit's English) → `runLookup`:
@@ -369,13 +367,10 @@ beside the column (left over the upcoming columns, then right, then capped above
 side sticks while the card grows, its height capped to that side's room, so it never covers the
 word; phone-portrait 縦書き sits 16 px from the word.
 
-**Lookup worker:** warmed when `dict.ready`, disposed after 60 s hidden, pinged on show
-([japanese.md](japanese.md) §6). **Sheets:** TOC, Display and Highlights bodies load on first
-open (a Reload fallback on chunk failure); `.reader` is `inert` while one is open.
-**Destroy:** `controller.destroy()`, `disposeLookup()`, `clearAnnotations()`, drop
-`window.__tsuzuri`. `.reader` is fixed with `height: var(--app-height, 100dvh)` (not
-`inset: 0`; [storage-pwa-ios.md §6](storage-pwa-ios.md#6-ios-viewport--srcservicesviewportts))
-and `touch-action: manipulation`. The bar capsules must fit inside the chrome-toggle band.
+Lookup worker: [japanese.md](japanese.md) §6. Sheet bodies load on first open (Reload on chunk
+failure). Destroy: `controller.destroy()`, `disposeLookup()`, `clearAnnotations()`. `.reader`
+is fixed at `var(--app-height, 100dvh)` (not `inset: 0`; [storage-pwa-ios.md §6](storage-pwa-ios.md#6-ios-viewport--srcservicesviewportts)),
+`touch-action: manipulation`; the bar capsules must fit inside the chrome-toggle band.
 
 ---
 

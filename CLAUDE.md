@@ -10,20 +10,17 @@ https://huangwaylon.github.io/epub/ ([docs/deployment.md](docs/deployment.md)).
 > in [`.claude/skills/`](.claude/skills/). Read the subsystem doc before changing it.
 
 ## Interaction model (the product contract)
-- **Swipe or flick** (horizontal) turns the page — always horizontal, direction-correct for
-  every writing mode. The page **commits at once**; a short interruptible settle-in brings it
-  in from the side the finger came from; a turn asked for mid-turn is the one pending turn
-  (latest wins). First/last page bounces.
-- **Mouse/keys:** the wheel turns (one turn per stroke), a click defines, a **drag selects**,
-  a margin click with the bars hidden turns toward that half, a double-click keeps the card.
-  ←/→, ↑/↓, PgUp/PgDn, Space/Shift-Space turn; **Esc** dismisses the card/selection, else
-  toggles the bars; Tab focuses an open card, else shows hidden bars.
+- **Swipe or flick** (horizontal) turns the page, direction-correct in every writing mode. It
+  **commits at once**; an interruptible settle-in brings it from the finger's side; a turn
+  asked for mid-turn is the one pending turn (latest wins). First/last page bounces.
+- **Mouse/keys:** one wheel stroke = one turn; a click defines, a **drag selects**, a margin
+  click (bars hidden) turns, a double-click keeps the card. ←/→ ↑/↓ PgUp/PgDn Space turn;
+  **Esc** dismisses the card/selection, else toggles the bars; Tab focuses an open card.
 - **Tap on a Japanese word** defines it. With **Highlight looked-up words** (Display, default
   on) it is also saved yellow as a **word record**, one per headword per book (a repeat shows
   **Saved · Remove**). Never auto-saved: headings, TOC/link text, words inside a highlight, or
-  what `autoSaveable` (`jp/vocab.ts`) rejects — the card offers **Save word**. Removing what
-  this tap just saved is silent; other removals close the card and are undoable. Works in the
-  bar bands.
+  what `autoSaveable` (`jp/vocab.ts`) rejects (the card offers **Save word**). Removing this
+  tap's own save is silent; other removals close the card, undoable. Works in the bar bands.
 - **While a definition card or the selection toolbar is open, the first tap, turn key or
   wheel stroke only dismisses it** — even a tap on another word. Card keys: `t` toggles its
   Translation, `e` closes it and toggles show-all, Cmd/Ctrl-C copies, Cmd/Ctrl-Z undoes.
@@ -35,14 +32,12 @@ https://huangwaylon.github.io/epub/ ([docs/deployment.md](docs/deployment.md)).
 - **English** (bundled books, `.tsuzuri-en` after each unit): **Show / Hide all** from the
   top-bar button, `e`, or Display → Translation (persisted `showEnglish`). With it off, a
   word's card has **Show translation**: that unit's English inside the card (horizontal in
-  縦書き too; the page never reflows; `t` toggles; stays open for the same unit; opens by
-  itself without the dictionary; underlines its Japanese). English never looks up; a tap on it
-  is a blank tap. A one-time toast offers 横書き when show-all English would run sideways.
+  縦書き too; no reflow; `t` toggles; sticky per unit; open without the dictionary; underlines
+  its Japanese). A tap on English is blank. A one-time toast offers 横書き for sideways English.
 - Bottom progress bar is **drag-to-scrub** (previews the target chapter).
-- Highlights are always yellow; translated units get an underline. **Highlights &
-  Bookmarks** groups by chapter in reading order; deleting a book/highlight/bookmark is
-  undoable from a toast (or ⌘/Ctrl-Z). On iPad, **Display** settings open as a popover under
-  the Aa button.
+- Highlights are always yellow; translated units get an underline. **Highlights & Bookmarks**
+  groups by chapter in reading order; deleting a book/highlight/bookmark is undoable from a
+  toast (or ⌘/Ctrl-Z). On iPad, **Display** settings open as a popover under the Aa button.
 
 ## Stack
 Svelte 5 (runes) · TypeScript · Vite + `vite-plugin-pwa`. Rendering: **foliate-js** (vendored,
@@ -119,13 +114,11 @@ npm run build    # production build → dist/ (base /epub/)
   by `segment.golden.test.ts`). `kuromojiLoader.cjs` (aliased in `vite.config.ts`) inflates
   with `DecompressionStream`. SW cache `kuromoji-ipadic-v2` has **no expiration** (a partial
   shard set builds no trie). Depth: [japanese.md](docs/japanese.md).
-- **Lookup ranking:** deinflections must match the entry's word type (10ten
-  `entryMatchesType`); common deinflections lead; an uncommon conjugation parse that
-  overruns the kuromoji token yields to a shorter common match (したように → する).
+- **Lookup ranking** is pinned by `lookup.golden.json`: deinflections must match the entry's
+  word type (10ten `entryMatchesType`); a parse overrunning the token yields (したように → する).
 - **Tap accuracy is geometry, not the caret.** Caret APIs return a *boundary*; `extract.ts`
   uses them only as a seed and picks the glyph whose measured box contains the point
-  (`resolveGlyph`); furigana taps redirect to the ruby base. Never trust the caret offset,
-  and never `range.toString()` a word that may carry ruby (決けっ心).
+  (`resolveGlyph`); furigana taps go to the ruby base. Never `range.toString()` ruby (決けっ心).
 - **Taps are a hot path** — never add latency or a guard that can swallow one.
   `TAP_MAX_MS` 700; non-primary pointers ignored; `shouldIgnoreUp` bails only inside the
   live selection; `touch-action: manipulation` on `.reader` and the content body (a stray
@@ -147,33 +140,27 @@ npm run build    # production build → dist/ (base /epub/)
   handle rotation); `applyLayout` writes only changed attributes. A writing-mode change
   rebuilds the controller in place (`bookDir` mirrored to `book.dir`). calibre's
   `class="vrtl"` is the only metadata marker that forces 縦書き (`#applyIntendedWritingMode`).
-- **English:** `hasEnglish` from the package's `tsuzuri:translation` meta at open (fallback:
-  a loaded section's `tsuzuri-translated` meta; no spine scan). Show / hide all re-anchors the
-  page on the character sampled at the centre (`EnglishState.keepPage`); foliate's own anchor
-  can be stale. A card reads its unit's English with `unitEnglish` (no page change).
-  Extraction and CFIs ignore English; selection highlights clamp out of it, and drawn
-  highlights skip English by construction (patch 11). Contract: [translation.md](docs/translation.md), depth:
-  reader-engine.md §4a.
+- **English:** `hasEnglish` from the package's `tsuzuri:translation` meta at open (no spine
+  scan). Show / hide all re-anchors on the character sampled at the centre (`keepPage`); a card
+  reads its unit's English as text (no page change). Extraction and CFIs ignore English;
+  selections clamp out of it; highlights skip it (patch 11). Contract: [translation.md](docs/translation.md).
 - **iOS viewport:** a cold Home Screen launch reports a layout viewport short by the
   status-bar inset (852 → 793 on iPhone) until a rotation, and WebKit paints nothing below
-  the document box. `viewport.ts` publishes the **screen** height when standalone at full
-  screen width as `--doc-height` (html/body/#app) and `--app-height` (fixed `.reader` + loading screens);
-  both depend only on screen size + window width, so they can't feed back into layout.
-  Relies on `black-translucent` + `viewport-fit=cover` in `index.html`.
-- **Highlight volume is a perf constraint:** `HighlightPainter.drawSections` paints 24 per
-  task in `nearestFirst` order, seeded before `open()`, generation-guarded. The `annotations`
-  store is an immutable `$state.raw` array with lookup maps; all create/remove goes through
-  `addHighlight`/`removeHighlight` in `Reader.svelte` (paint first, persist in background,
-  dedupe on CFI). Per-document listeners use `DocumentInput`'s per-document AbortControllers.
+  the document box. `viewport.ts` publishes the **screen** height (standalone, full width) as
+  `--doc-height` (html/body/#app) and `--app-height` (fixed `.reader`, loading screens), which
+  can't feed back into layout. Relies on `black-translucent` + `viewport-fit=cover`.
+- **Highlight volume is a perf constraint:** `drawSections` paints 24 per task nearest-first,
+  seeded before `open()`; the `annotations` store is an immutable `$state.raw` array with maps;
+  all create/remove goes through `addHighlight`/`removeHighlight` in `Reader.svelte` (paint
+  first, persist in background, dedupe on CFI).
 - **iOS storage/import:** EPUB import is `<input type="file">` only; OPFS with IndexedDB
   fallback; installed PWAs are exempt from 7-day eviction. Progress lives in IDB only,
   written per relocate after the first user move. A deleted book is hidden at once and
-  hard-deleted when its Undo toast expires (a pending delete still counts as held). Bundled books
-  (`public/books/catalog.json`) are downloaded only when the user asks: fetch → SHA-256 must
-  equal the catalog `id` (= library id) → `importEpub` with catalog metadata (no foliate on
-  the shelf). "Downloaded" = the library has that id; never auto-import. A newer build of a
-  held book shows **Update** and carries progress/annotations over. The SW precaches the
-  catalog + covers, never the EPUBs (`NetworkOnly`).
+  hard-deleted when its Undo toast expires (a pending delete still counts as held). Bundled
+  books download only on request: SHA-256 must equal the catalog `id` (= library id) →
+  `importEpub` with catalog metadata (no foliate on the shelf); never auto-import; a newer
+  build shows **Update** and carries progress/annotations over. The SW precaches the catalog +
+  covers, never the EPUBs (`NetworkOnly`).
 
 ## On-device status
 Verified on real iPad (iOS 26.5): import, pagination + 縦書き + furigana, swipe turns,

@@ -180,12 +180,9 @@ Resident memory is ≈30–33 MB (stock kuromoji: ~175 MB), from three lossless 
 | `kuromojiLoader.cjs` | Gunzips with `DecompressionStream` only when the bytes start `1f 8b` (a server sending `Content-Encoding: gzip`, like Vite dev, hands over inflated bytes). Answers `tid_pos.dat.gz` with an empty buffer. Replaces `loadTargetMap` with flat `Int32Array`s behind a `Proxy`. Falls back to `caches.match(url)` if `fetch` fails. Calls kuromoji's callback outside the promise chain and rethrows on a fresh task, so a failure becomes a worker `error` instead of a hang. |
 | `segment.ts` | Boundaries from the lattice, which makes dropping `tid_pos` safe. |
 
-Stock: 12 files, ~19 MB gzipped, 95.6 MB inflated. Staged: 11 files (`IPADIC_FILES`),
-11.3 MB, 27.4 MB.
-
-Don't trim a file without a structural bound: `ByteBuffer` returns 0 for a read that straddles
-the end, so cutting "trailing zeros" can corrupt the last entry. `segment.golden.test.ts` pins
-the boundaries to stock kuromoji.
+Stock: 12 files, ~19 MB gzipped, 95.6 MB inflated; staged: 11 (`IPADIC_FILES`), 11.3 / 27.4 MB.
+Never trim without a structural bound (`ByteBuffer` reads 0 past the end, so cutting "trailing
+zeros" corrupts the last entry); `segment.golden.test.ts` pins boundaries to stock kuromoji.
 
 ## 6. Worker & client (`lookupClient.ts`, `lookup.worker.ts`)
 
@@ -234,15 +231,8 @@ error?, ready }`; **`ready = state === 'ok' && !updating`** is the single lookup
 (jpdict-idb reports 'ok' early in a first download). A module `retrying` flag keeps `updating` true through the `'idle'` jpdict-idb
 reports between a failed attempt and its retry.
 
-| `dictPhase()` | Condition (in order) |
-| --- | --- |
-| `'retrying'` | `updating && error` |
-| `'downloading'` | `updating` |
-| `'preparing'` | `warming` |
-| `'ready'` | `state === 'ok'` |
-| `'checking'` | `state === 'init'` |
-| `'unavailable'` | `state === 'unavailable'` |
-| `'missing'` | otherwise (`'empty'`, or a failed download with `error`) |
+`dictPhase()` → `'retrying'` (`updating && error`), `'downloading'`, `'preparing'` (`warming`),
+`'ready'`, `'checking'` (`'init'`), `'unavailable'`, else `'missing'` — first match wins.
 
 `DictProgress` (`lib/components`, `compact` in the card) renders every phase (meter, Retry,
 Download as `.dl-btn`) and is the only download button. Callers: `ShelfSettings` and the
@@ -294,13 +284,11 @@ kanji (理 of 理沙); a `phrase` (目の前).
 
 | File | Covers |
 | --- | --- |
-| `deinflect.test.ts` | Plain forms among candidates (食べていました → 食べる, 美しかった → 美しい, …). |
+| `deinflect.test.ts`, `segment.test.ts` | Plain forms among candidates (美しかった → 美しい); build gating/retry, `tokenSpanAt` offsets. |
 | `extract.test.ts` | Fake DOM with per-character rects: mid-glyph and end-of-node correction, node crossing, furigana → base, blank ⇒ `null`, non-word gate, run caps, vertical slack, block / `<br>` / ・ boundaries, English. |
-| `segment.test.ts` | Build gating/retry, `tokenSpanAt` per-sentence offsets (fake tokenizer). |
 | `segment.golden.test.ts` | Runs the staging script into a temp dir; stock `tokenize()` and the lean loader + `tokenSpans` give identical boundaries over `__fixtures__/corpus-ja.txt` and 5,000 seeded random strings; no `tid_pos`; 11 character classes. |
 | `lookup.test.ts` | Token vs. greedy paths, `settleSegmenter`, bounds, `candidateMatches`, merging and ranking, `toEntry`, `ready` at decision time, `warmup`. Add a case for any new ranking rule. |
-| `lookup.worker.test.ts` | Protocol: `ready`, `ping`, `warmup`, thrown lookup ⇒ uncacheable `null`. |
-| `lookupClient.test.ts` | Lazy construction, ready-only cache (survives dispose, nothing mid-download), ping, timeouts, `unavailable`, ruby in the key. |
+| `lookupClient.test.ts`, `lookup.worker.test.ts` | Protocol (`ready`, `ping`, `warmup`, thrown ⇒ `error`); lazy construction, ready-only cache (survives dispose, nothing mid-download), ping, timeouts, `unavailable`, ruby in the key. |
 | `vocab.test.ts`, `lib/util/pitch.test.ts` | `autoSaveable` table; morae and the four pitch patterns. |
 | `dictdb.test.ts` | Shared download, transient ⇒ `'retrying'`, `updateNow`, permanent rejection, `cacheIpadic`, shelf vs. card flows. |
 
