@@ -1,126 +1,75 @@
 /**
- * The page-turn animation. foliate's own `animated` turn slides vertically for 縦書き, so
- * it stays off (the jump is instant) and the whole `<foliate-view>` is pushed horizontally
- * here: drift + fade out, jump, drift in + fade up; an end bounce at the first/last page.
+ * Page turns. foliate's own `animated` turn slides vertically for 縦書き, so it stays off:
+ * each turn commits at once (the instant jump) and a WAAPI push then plays on the
+ * `<foliate-view>`, the new page drifting in from the side the finger came from; an end
+ * bounce at the first/last page. One turn at a time, at most one pending (latest wins).
  */
 import { reducedMotion } from './styles'
-import type { Timers } from './timers'
-import type { TurnDir } from './types'
+import type { Side } from './gestures'
 
-/** Page-turn push: old page drifts + fades out, new page drifts in + fades up. */
-const TURN_OUT_MS = 90
-const TURN_IN_MS = 170
-const TURN_SHIFT_PX = 36
-/** First/last page: nudge and return. */
-const BOUNCE_PX = 28
-const BOUNCE_MS = 110
-/** `Timers` key of the in-flight transition's fallback. */
-const SLIDE = 'slide'
+const TURN_SHIFT_PX = 28
+const TURN_MS = 180
+const BOUNCE_MS = 260
 
 export interface PageTurnerDeps {
   /** The instant jump (`view.goLeft` / `view.goRight`). */
-  go: (dir: TurnDir) => Promise<void>
+  go: (dir: Side) => Promise<void>
   /** Nowhere to turn `dir` to. */
-  atEdge: (dir: TurnDir) => boolean
+  atEdge: (dir: Side) => boolean
   /** False once the reader is destroyed (re-checked after every await). */
   alive: () => boolean
-  timers: Timers
-  /** Lifetime of the `transitionend` listeners. */
-  signal: AbortSignal
+  /** Relocates so far: a jump with none was dropped by foliate, so it isn't animated. */
+  relocates: () => number
 }
 
-/** Animated, coalescing page turns of one element. */
 export class PageTurner {
   #el: HTMLElement
   #d: PageTurnerDeps
-  #turning = false
-  /** Latest turn requested during a turn (rapid swipes coalesce to one). */
-  #pendingDir: TurnDir | null = null
+  #pending: Side | null = null
+  #anim: Animation | undefined
+  turning = false
 
   constructor(el: HTMLElement, deps: PageTurnerDeps) {
     this.#el = el
     this.#d = deps
   }
 
-  /** Drop a coalesced turn that hasn't started. */
-  cancelPending(): void {
-    this.#pendingDir = null
+  /** Drop the pending turn and stop the animation in flight. */
+  cancel(): void {
+    this.#pending = null
+    this.#anim?.cancel()
   }
 
-  async turn(dir: TurnDir): Promise<void> {
-    if (this.#turning) {
-      this.#pendingDir = dir
-      return
-    }
-    this.#turning = true
+  async turn(dir: Side): Promise<void> {
+    if (this.turning) return void (this.#pending = dir)
+    this.turning = true
     try {
-      if (this.#d.atEdge(dir)) await this.#bounce(dir)
-      else await this.#slide(dir)
+      for (let next: Side | null = dir; next && this.#d.alive(); next = this.#pending) {
+        this.#pending = null
+        if (this.#d.atEdge(next)) {
+          const px = next === 'left' ? TURN_SHIFT_PX : -TURN_SHIFT_PX
+          if (!reducedMotion()) this.#animate([{ transform: 'none' }, { transform: `translateX(${px}px)` }, { transform: 'none' }], BOUNCE_MS)
+          break
+        }
+        const seen = this.#d.relocates()
+        await this.#d.go(next).catch(() => {}) // the view may be tearing down
+        if (!this.#d.alive() || this.#d.relocates() === seen) continue
+        const shift = (next === 'left' ? -1 : 1) * TURN_SHIFT_PX
+        this.#animate(
+          reducedMotion()
+            ? [{ opacity: 0.55 }, { opacity: 1 }]
+            : [{ transform: `translateX(${shift}px)`, opacity: 0.35 }, { transform: 'none', opacity: 1 }],
+          reducedMotion() ? 120 : TURN_MS,
+        )
+      }
     } finally {
-      this.#turning = false
-      const next = this.#pendingDir
-      this.#pendingDir = null
-      if (next && this.#d.alive()) void this.turn(next)
+      this.#pending = null
+      this.turning = false
     }
   }
 
-  async #slide(dir: TurnDir): Promise<void> {
-    const el = this.#el
-    // Both pages travel the way the content moves (goLeft ⇐ finger dragged right).
-    const sign = dir === 'left' ? 1 : -1
-    const shift = reducedMotion() ? 0 : TURN_SHIFT_PX
-    await this.#transition(TURN_OUT_MS, 'cubic-bezier(.4, 0, 1, 1)', `translateX(${sign * shift}px)`, 0)
-    if (!this.#d.alive()) return
-    el.style.transition = 'none' // jump while invisible (instant: `animated` is off)
-    try {
-      await this.#d.go(dir)
-    } catch {
-      /* view may be tearing down */
-    }
-    if (!this.#d.alive()) return
-    el.style.transform = `translateX(${-sign * shift}px)`
-    // Commit the start position with transitions off, or the page animates in from the exit side.
-    void el.offsetWidth
-    await this.#transition(TURN_IN_MS, 'cubic-bezier(0, 0, .2, 1)', 'translateX(0)', 1)
-    el.style.transition = ''
-    el.style.transform = ''
-    el.style.opacity = ''
-  }
-
-  async #bounce(dir: TurnDir): Promise<void> {
-    const el = this.#el
-    const px = dir === 'left' ? BOUNCE_PX : -BOUNCE_PX
-    await this.#transition(BOUNCE_MS, 'cubic-bezier(.3, 0, .5, 1)', `translateX(${px}px)`)
-    if (!this.#d.alive()) return
-    await this.#transition(BOUNCE_MS * 1.4, 'cubic-bezier(.2, 0, .2, 1)', 'translateX(0)')
-    el.style.transition = ''
-    el.style.transform = ''
-  }
-
-  /** Transition the element and resolve on `transitionend` (or a fallback timeout). */
-  #transition(ms: number, easing: string, transform: string, opacity?: number): Promise<void> {
-    const el = this.#el
-    const timers = this.#d.timers
-    return new Promise((resolve) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        timers.clear(SLIDE)
-        el.removeEventListener('transitionend', onEnd)
-        resolve()
-      }
-      const onEnd = (e: TransitionEvent) => {
-        // Key off opacity when animated: a reduced-motion turn has no transform change.
-        if (e.propertyName === (opacity === undefined ? 'transform' : 'opacity')) finish()
-      }
-      el.addEventListener('transitionend', onEnd, { signal: this.#d.signal })
-      el.style.transition =
-        opacity === undefined ? `transform ${ms}ms ${easing}` : `transform ${ms}ms ${easing}, opacity ${ms}ms ${easing}`
-      void el.offsetWidth // commit the transition before the new transform
-      el.style.transform = transform
-      if (opacity !== undefined) el.style.opacity = String(opacity)
-      timers.set(SLIDE, finish, ms + 120)
-    })
+  #animate(frames: Keyframe[], duration: number): void {
+    this.#anim?.cancel()
+    this.#anim = this.#el.animate?.(frames, { duration, easing: 'cubic-bezier(0, 0, .2, 1)' })
   }
 }

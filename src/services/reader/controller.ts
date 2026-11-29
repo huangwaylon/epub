@@ -1,38 +1,42 @@
 // Side-effect import registers the <foliate-view> custom element.
 import '../../vendor/foliate-js/view.js'
-import type { ReaderSettings } from '../types'
-import { viewportSize } from '../viewport'
-import { clampOutOfEnglish } from '../translation'
+import { Overlayer } from '../../vendor/foliate-js/overlayer.js'
+import { HIGHLIGHT_HEX, type ReaderSettings } from '../types'
+import { clampOutOfEnglish, normalizeTextRange, selectionText } from '../translation'
 import { EnglishState } from './english'
-import { DocumentInput, trackGestures } from './gestures'
-import { HighlightPainter, drawHighlight } from './highlights'
+import { attachDocument, createWheelAccumulator, trackGestures, trackWheel, type Side, type WheelTurn } from './gestures'
+import { HighlightPainter } from './highlights'
+import { layoutFor, screenMin } from './layout'
 import { appearanceCSS, readThemeTokens } from './styles'
-import { Timers } from './timers'
 import { PageTurner } from './turns'
-import type { FoliateView, ReaderCallbacks, TurnDir } from './types'
+import type { FoliateView, ReaderCallbacks } from './types'
 
-/**
- * Prefetch the chunks `view.open()` imports one inside another (zip → epub → paginator),
- * so a cold open isn't a serial waterfall. Same specifiers, so the module map dedupes.
- */
+/** Prefetch the chunks `view.open()` imports one inside another (no serial waterfall). */
 export function prefetchEngine(): void {
   const swallow = () => {} // the real import retries
-  // @ts-ignore — vendored JS module, no type declarations
   void import('../../vendor/foliate-js/vendor/zip.js').catch(swallow)
-  // @ts-ignore — vendored JS module, no type declarations
   void import('../../vendor/foliate-js/epub.js').catch(swallow)
-  // @ts-ignore — vendored JS module, no type declarations
   void import('../../vendor/foliate-js/paginator.js').catch(swallow)
 }
 
-/** `Timers` keys owned by the controller (the helpers own theirs). */
-const RESIZE = 'resize'
-const NUDGE = 'nudge'
+/** For DOM calls that throw on a torn-down view or a detached range. */
+function attempt<T>(f: () => T): T | undefined {
+  try {
+    return f()
+  } catch {
+    return undefined
+  }
+}
+
+/** A cover / illustration page: an image and next to no text. */
+const isImageOnly = (body: HTMLElement | null) =>
+  !!body?.querySelector('img, svg, image') && (body.textContent ?? '').trim().length < 20
 
 /**
- * Owns the <foliate-view> for one open book: open / re-open, layout and appearance, and
- * the wiring between foliate's events and the helpers — gestures (`./gestures`), page
- * turns (`./turns`), highlights (`./highlights`), English (`./english`).
+ * Owns the <foliate-view> for one open book: open, layout and appearance, and the wiring
+ * between foliate's events and the helpers — gestures (`./gestures`), page turns
+ * (`./turns`), highlights (`./highlights`), English (`./english`). A writing-mode change
+ * builds a new controller (foliate reads the writing mode only on load).
  */
 export class ReaderController {
   view: FoliateView
@@ -40,19 +44,22 @@ export class ReaderController {
   #settings: ReaderSettings
   lastCFI = ''
   bookDir: 'ltr' | 'rtl' = 'ltr'
-  /** Content document → spine index (for CFI creation). */
   #docIndex = new WeakMap<Document, number>()
   #vertical = false
-  /** Host gestures, foliate-view listeners, the in-flight transitionend. */
-  #ac = new AbortController()
-  /** Every pending timeout; `destroy()` clears them all. */
-  #timers = new Timers()
-  #docInput: DocumentInput
+  #imageOnly = false
+  #ac = new AbortController() // host gestures, foliate-view listeners
+  /** Per content document: a swapped-out section's listeners must not live on `#ac`. */
+  #docACs = new Map<Document, AbortController>()
   #turner: PageTurner
   #highlights: HighlightPainter
   #english: EnglishState
-  /** Re-checked after every await. */
-  #destroyed = false
+  #relocates = 0
+  #lastRelocateKey = ''
+  #lastRange: Range | undefined
+  #navTarget: (() => Promise<unknown>) | null = null
+  #navLoop: Promise<void> | null = null
+  #wheel = createWheelAccumulator({ pageSize: () => this.view.clientHeight || innerHeight })
+  #destroyed = false // re-checked after every await
 
   constructor(container: HTMLElement, settings: ReaderSettings, callbacks: ReaderCallbacks) {
     this.#settings = settings
@@ -60,123 +67,126 @@ export class ReaderController {
     this.view = document.createElement('foliate-view') as FoliateView
     this.view.style.cssText = 'display:block;width:100%;height:100%'
     container.appendChild(this.view)
-    this.#docInput = new DocumentInput(this.#timers, {
-      onTap: (info) => this.#cb.onTap?.(info),
-      onSwipe: (dir) => void this.#go(dir),
-      onKey: (e) => this.#cb.onKey?.(e),
-      onSelection: (info) => this.#cb.onSelection?.(info),
-      onSelectionCleared: () => this.#cb.onSelectionCleared?.(),
-    })
     this.#turner = new PageTurner(this.view, {
       go: (dir) => (dir === 'left' ? this.view.goLeft() : this.view.goRight()),
-      atEdge: (dir) => this.#atEdge(dir),
+      atEdge: (dir) => this.#edge(dir).atEdge,
       alive: () => !this.#destroyed,
-      timers: this.#timers,
-      signal: this.#ac.signal,
+      relocates: () => this.#relocates,
     })
-    this.#highlights = new HighlightPainter(this.view, this.#timers, () => this.lastCFI)
+    this.#highlights = new HighlightPainter(this.view, () => this.lastCFI)
     this.#english = new EnglishState(this.view, settings.showEnglish, () => this.#cb.onEnglish?.())
   }
 
-  /** The book lays out vertically (縦書き). */
+  /** 縦書き */
   get vertical(): boolean {
     return this.#vertical
+  }
+
+  get turning(): boolean {
+    return this.#turner.turning
   }
 
   get hasEnglish(): boolean {
     return this.#english.has
   }
 
+  /** The English the card shows for `node`'s unit (`null` while show-all is on). */
+  englishFor = (node: Node | null | undefined) => this.#english.englishFor(node)
+
   async open(file: File, lastCFI?: string): Promise<void> {
-    // Nearest-first hint for the opening section's highlight sweep (before any relocate).
-    if (lastCFI) this.lastCFI = lastCFI
+    if (lastCFI) this.lastCFI = lastCFI // nearest-first hint for the first highlight sweep
     await this.view.open(file)
     if (this.#destroyed) return this.#closeBook()
-    this.bookDir = this.view.book?.dir === 'rtl' ? 'rtl' : 'ltr'
     this.#vertical = this.#expectVertical()
+    this.#setBookDir()
     this.#english.detect()
     this.#wireView()
-
     this.applyAppearance(this.#settings)
     this.applyLayout(this.#settings)
     this.#attachHostGestures()
-    window.addEventListener('resize', this.#onResize)
-    // iOS reports the post-launch viewport settle only as a visualViewport resize.
-    globalThis.visualViewport?.addEventListener('resize', this.#onResize)
-    await this.view.init({ lastLocation: lastCFI || undefined, showTextStart: true })
-    if (this.#destroyed) return
-    this.#nudgeLayout()
+    try {
+      await this.view.init({ lastLocation: lastCFI || undefined, showTextStart: true })
+    } catch (err) {
+      if (!this.#destroyed) throw err
+    }
   }
 
-  /**
-   * Guess the writing mode before the first section loads, so the pre-init `applyLayout`
-   * doesn't force a wasted render; the `load` handler corrects a wrong guess.
-   * On 'auto', an rtl spine + Japanese language is almost always 縦書き.
-   */
+  /** Effective direction: a forced writing mode decides it, else the spine. Mirrored to
+   *  `book.dir`, which foliate's goLeft/goRight read. */
+  #setBookDir(): void {
+    const wm = this.#settings.writingMode
+    const book = this.view.book
+    this.bookDir = wm === 'vertical' ? 'rtl' : wm === 'horizontal' ? 'ltr' : book?.dir === 'rtl' ? 'rtl' : 'ltr'
+    if (book) book.dir = this.bookDir
+  }
+
+  /** Pre-load guess, so the first `applyLayout` isn't a wasted render; `load` corrects it.
+   *  On 'auto', an rtl spine + Japanese language is almost always 縦書き. */
   #expectVertical(): boolean {
     const wm = this.#settings.writingMode
     if (wm !== 'auto') return wm === 'vertical'
-    if (this.bookDir !== 'rtl') return false
+    if (this.view.book?.dir !== 'rtl') return false
     const lang = this.view.book?.metadata?.language
-    const first = String((Array.isArray(lang) ? lang[0] : lang) ?? '')
-    return /^ja(?:-|_|$)/i.test(first)
+    return /^ja(?:-|_|$)/i.test(String((Array.isArray(lang) ? lang[0] : lang) ?? ''))
   }
 
-  /** Attach once (from `open()`): these live on the persistent host and survive a re-open. */
   #wireView(): void {
     const signal = this.#ac.signal
     this.view.addEventListener('relocate', (e: any) => {
       const d = e.detail
+      this.#relocates++
+      // A collapsed range is a transient re-anchor mid-crossing, not a page.
+      if (d.range?.collapsed) return
       this.lastCFI = d.cfi
-      this.#cb.onRelocate?.({
-        cfi: d.cfi,
-        fraction: d.fraction ?? 0,
-        tocItem: d.tocItem,
-        range: d.range,
-      })
+      this.#lastRange = d.range
+      const atEnd = attempt(() => !!this.view.renderer?.atEnd)
+      const fraction = typeof d.fraction === 'number' ? (atEnd ? 1 : d.fraction) : NaN // page start (PATCH 9)
+      // foliate re-anchors 2-3 times per relayout with an identical result.
+      const key = `${d.cfi}|${fraction}`
+      if (key === this.#lastRelocateKey) return
+      this.#lastRelocateKey = key
+      this.#cb.onRelocate?.({ cfi: d.cfi, fraction, tocItem: d.tocItem })
     }, { signal })
     this.view.addEventListener('load', (e: any) => {
       const { doc, index } = e.detail
       this.#docIndex.set(doc, index)
       this.#english.onLoad(doc)
-      // Must run before the writing mode is read (and before foliate's getDirection).
+      // Before reading the writing mode and before foliate's getDirection.
       this.#applyIntendedWritingMode(doc)
-      // Read `body`, like foliate's getDirection, so our measure and its axis agree.
-      let vertical = false
-      try {
-        const el = doc.body ?? doc.documentElement
-        vertical = (doc.defaultView.getComputedStyle(el).writingMode || '').startsWith('vertical')
-      } catch {
-        /* ignore */
-      }
-      this.#applyPageProgression(doc, vertical)
-      if (vertical !== this.#vertical) {
+      const imageOnly = isImageOnly(doc.body)
+      if (imageOnly) doc.documentElement.setAttribute('data-tsz-imageonly', '')
+      const el = doc.body ?? doc.documentElement
+      const vertical = !!attempt(() => doc.defaultView.getComputedStyle(el).writingMode.startsWith('vertical'))
+      this.#applyPageProgression(doc, vertical || imageOnly)
+      if (vertical !== this.#vertical || imageOnly !== this.#imageOnly) {
         this.#vertical = vertical
-        this.applyLayout(this.#settings)
+        this.#imageOnly = imageOnly
+        this.applyLayout(this.#settings, false)
       }
-      this.#docInput.attach(doc)
+      // Out of the Tab order; keys typed in it are forwarded (onKey), so turns still work.
+      const frame = doc.defaultView?.frameElement as HTMLElement | null
+      if (frame) frame.tabIndex = -1
+      this.#attachDocument(doc)
       this.#cb.onLoad?.(doc, index)
-    }, { signal })
-    this.view.addEventListener('show-annotation', (e: any) => {
-      this.#cb.onShowAnnotation?.(e.detail.value, e.detail.range)
     }, { signal })
     this.view.addEventListener('create-overlay', (e: any) => {
       const index = e.detail?.index
       this.#highlights.drawSections(index === undefined ? this.#highlights.loadedIndices() : new Set([index]))
     }, { signal })
-    this.view.addEventListener('draw-annotation', (e: any) => drawHighlight(e.detail), { signal })
+    this.view.addEventListener('draw-annotation', (e: any) => e.detail.draw(Overlayer.highlight, { color: HIGHLIGHT_HEX }), { signal })
+    this.view.addEventListener('link', () => this.#cb.onLink?.(), { signal })
+    this.view.addEventListener('external-link', (e: any) => {
+      if (!this.#cb.onExternalLink) return
+      e.preventDefault() // cancels foliate's window.open
+      this.#cb.onExternalLink(e.detail.href_ ?? e.detail.href)
+    }, { signal })
   }
 
-  /**
-   * calibre-converted books declare 縦書き only via metadata + `class="vrtl"` on each root,
-   * with no writing-mode CSS (foliate reads only `rendition:*`). On 'auto', honour `vrtl`
-   * alone — guessing from lang/rtl spine would flip horizontal RTL-bound books.
-   * Prepended so the book's own CSS still wins.
-   */
+  /** calibre marks 縦書き only by `class="vrtl"` on each root; on 'auto' only that explicit
+   *  marker counts. Prepended so the book's own CSS still wins. */
   #applyIntendedWritingMode(doc: Document): void {
     if (this.#settings.writingMode !== 'auto') return
-    const root = doc.documentElement
-    if (!root?.classList.contains('vrtl')) return
+    if (!doc.documentElement?.classList.contains('vrtl')) return
     if (doc.querySelector('style[data-tsuzuri="intended-wm"]')) return
     const style = doc.createElement('style')
     style.dataset.tsuzuri = 'intended-wm'
@@ -184,39 +194,19 @@ export class ReaderController {
     doc.head?.insertBefore(style, doc.head.firstChild)
   }
 
-  /**
-   * An rtl spine with horizontal LTR text: foliate takes column order from the content's
-   * CSS direction, not `book.dir`, so the spread would run left-to-right. Make the section
-   * rtl (on both html and body — html alone doesn't flip the columns) and pin the text
-   * back to ltr. Runs from `load`, before foliate's getDirection.
-   */
-  #applyPageProgression(doc: Document, vertical: boolean): void {
-    if (this.bookDir !== 'rtl' || vertical || this.#settings.writingMode === 'vertical') return
-    if (doc.documentElement.dir === 'rtl') return
+  /** rtl spine, horizontal text: foliate orders columns by CSS direction (html + body), so
+   *  flip the section rtl and pin the text back to ltr. */
+  #applyPageProgression(doc: Document, skip: boolean): void {
+    if (this.bookDir !== 'rtl' || skip || doc.documentElement.dir === 'rtl') return
     doc.documentElement.dir = 'rtl'
-    doc.body.dir = 'rtl'
+    doc.body?.setAttribute('dir', 'rtl')
     const style = doc.createElement('style')
     style.dataset.tsuzuri = 'ltr-text'
-    style.textContent =
-      'body{text-align:left;}' +
-      'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,figcaption,td,th{direction:ltr;}'
+    style.textContent = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,figcaption,td,th{direction:ltr;}'
     doc.head?.appendChild(style)
   }
 
-  /** Hedge: re-derive the layout once the cold-launch iOS viewport has settled (a bare
-   *  `render()` would reuse the stale caps). A no-op when nothing changed. */
-  #nudgeLayout(): void {
-    this.#timers.set(NUDGE, () => {
-      try {
-        this.applyLayout(this.#settings)
-      } catch {
-        /* ignore */
-      }
-    }, 250)
-  }
-
-  /** Re-applies the injected stylesheet (theme, fonts, spacing, English). Safe to call
-   *  live; a show-all change keeps the page. */
+  /** Re-applies the injected stylesheet; a show-all change keeps the page. */
   applyAppearance(s: ReaderSettings): void {
     this.#settings = s
     const keep = this.#english.setShowAll(s.showEnglish)
@@ -224,215 +214,153 @@ export class ReaderController {
     this.#english.keepPage(keep)
   }
 
-  /**
-   * Sets the paginator geometry. In 縦書き `max-inline-size` is the column height and
-   * `max-block-size` the page width, both derived from the viewport so the column fills.
-   * Idempotent.
-   */
-  applyLayout(s: ReaderSettings): void {
+  /** Writes only changed attributes; the `max-inline-size` write renders, so it goes last.
+   *  The geometry depends on the screen, not the viewport: no resize handling. */
+  applyLayout(s: ReaderSettings, render = true): void {
     this.#settings = s
     const r = this.view.renderer
     if (!r) return
-    const { w: vw, h: vh } = viewportSize()
-    const minDim = Math.min(vw, vh)
-    const margin = Math.round(Math.max(28, Math.min(80, minDim * 0.075)) * s.marginScale)
-    // Mirrors foliate's orientation container query (no spread in portrait).
-    const cols = vw > vh && vw >= 820 ? 2 : 1
-
-    let block: number
-    let inline: number
-    if (this.#vertical) {
-      inline = Math.round(Math.max(320, vh - margin * 2))
-      block = Math.round(vw - margin * 2)
-    } else {
-      block = 880
-      inline = 640
+    const L = layoutFor(s, screenMin(), { vertical: this.#vertical, imageOnly: this.#imageOnly })
+    let changed = false
+    const write = (name: string, value: string) => {
+      if (r.getAttribute(name) === value) return
+      r.setAttribute(name, value)
+      changed = true
     }
-
-    // Any observed-attribute write re-renders, even with an unchanged value, and iOS fires
-    // resize bursts on rotation — without this guard the page flickers.
-    const last = this.#lastLayout
-    if (
-      last &&
-      last.vertical === this.#vertical &&
-      last.cols === cols &&
-      last.margin === margin &&
-      last.block === block &&
-      last.inline === inline
-    )
-      return
-    this.#lastLayout = { vertical: this.#vertical, cols, margin, block, inline }
-
-    // Write only what changed; `max-inline-size` always and last — its callback is the
-    // one that calls render(), so each change is exactly one relayout.
-    if (!last || last.margin !== margin) r.setAttribute('margin', `${margin}px`)
-    if (!last) r.setAttribute('gap', '6%')
-    if (!last || last.cols !== cols) r.setAttribute('max-column-count', `${cols}`)
-    if (!last || last.block !== block) r.setAttribute('max-block-size', `${block}px`)
-    r.setAttribute('max-inline-size', `${inline}px`)
-  }
-
-  #lastLayout: { vertical: boolean; cols: number; margin: number; block: number; inline: number } | undefined
-
-  /** Skipped while pinch-zoomed: visualViewport resizes during a pinch too. */
-  #onResize = () => {
-    if ((globalThis.visualViewport?.scale ?? 1) > 1.01) return
-    this.#timers.set(RESIZE, () => this.applyLayout(this.#settings), 150)
-  }
-
-  /**
-   * Re-open at the current location (the paginator only reads the writing mode on load).
-   * Serialized: interleaved re-opens orphan a paginator; a superseded queued call is skipped.
-   */
-  reopenForWritingMode(file: File): Promise<void> {
-    const gen = ++this.#reopenGen
-    const run = () => (gen === this.#reopenGen && !this.#destroyed ? this.#reopen(file) : undefined)
-    this.#reopenChain = this.#reopenChain.then(run, run)
-    return this.#reopenChain
-  }
-  #reopenGen = 0
-  #reopenChain: Promise<void> = Promise.resolve()
-
-  /** foliate's `open()` appends a new paginator without removing the old one, so close
-   *  the old renderer and Book first. Host listeners (`#wireView`) carry over. */
-  async #reopen(file: File): Promise<void> {
-    const at = this.lastCFI
-    this.#timers.clear(NUDGE)
-    this.#highlights.cancel()
-    this.#turner.cancelPending()
-    this.#docInput.abortAll()
-    this.#closeBook()
-    await this.view.open(file)
-    if (this.#destroyed) return this.#closeBook()
-    this.bookDir = this.view.book?.dir === 'rtl' ? 'rtl' : 'ltr'
-    this.#vertical = this.#expectVertical()
-    this.#lastLayout = undefined // the new paginator has default attributes
-    this.applyAppearance(this.#settings)
-    this.applyLayout(this.#settings)
-    await this.view.init({ lastLocation: at || undefined, showTextStart: true })
-    if (this.#destroyed) return
-    this.#nudgeLayout()
+    write('margin', `${L.margin}px`)
+    write('gap', `${L.gap}%`)
+    write('max-column-count', `${L.columns}`)
+    write('max-block-size', `${L.block}px`)
+    const inline = `${L.inline}px`
+    if (r.getAttribute('max-inline-size') !== inline || (changed && render)) r.setAttribute('max-inline-size', inline)
   }
 
   /** `close()` doesn't destroy the Book, whose Loader holds a blob URL per resource. */
   #closeBook(): void {
     const book = this.view.book
-    try {
-      this.view.close()
-    } catch {
-      /* ignore */
-    }
-    try {
-      book?.destroy?.()
-    } catch {
-      /* ignore */
-    }
+    attempt(() => this.view.close())
+    attempt(() => book?.destroy?.())
   }
 
-  /**
-   * Direction-aware turn (foliate's goLeft/goRight honour `book.dir`), animated as a
-   * horizontal push by `PageTurner`: foliate's own `animated` turn slides vertically for 縦書き.
-   */
-  goLeft() {
-    return this.#go('left')
-  }
-  goRight() {
-    return this.#go('right')
-  }
-  /** The page *after* this one in reading order (Space) — left in an rtl book. */
-  goForward() {
-    return this.bookDir === 'rtl' ? this.goLeft() : this.goRight()
-  }
-  /** The page *before* this one in reading order (Shift-Space). */
-  goBackward() {
-    return this.bookDir === 'rtl' ? this.goRight() : this.goLeft()
-  }
+  /** Direction-aware turns (foliate's goLeft/goRight honour `book.dir`); forward/backward
+   *  are reading order (Space / Shift-Space). */
+  goLeft = () => this.#turn('left')
+  goRight = () => this.#turn('right')
+  goForward = () => this.#turn(this.bookDir === 'rtl' ? 'left' : 'right')
+  goBackward = () => this.#turn(this.bookDir === 'rtl' ? 'right' : 'left')
 
-  #go(dir: TurnDir): Promise<void> {
+  #turn(dir: Side): Promise<void> {
     this.#cb.onTurn?.()
     return this.#turner.turn(dir)
   }
 
-  /** Nowhere to turn `dir` to (`goLeft` is forward in an rtl book). */
-  #atEdge(dir: TurnDir): boolean {
+  /** `atEdge`: nowhere to turn `dir` to; `crosses`: the turn changes section. */
+  #edge(dir: Side): { atEdge: boolean; crosses: boolean } {
     const r = this.view.renderer
-    if (!r) return false
     const forward = (dir === 'left') === (this.bookDir === 'rtl')
-    try {
-      return !!(forward ? r.atEnd : r.atStart)
-    } catch {
-      return false
-    }
+    const e = attempt(() => (forward ? [r?.atEnd, r?.page >= r?.pages - 2] : [r?.atStart, r?.page <= 1]))
+    return { atEdge: !!e?.[0], crosses: !!e?.[1] }
   }
 
-  goTo(target: string | number) {
-    return this.view.goTo(target)
+  goTo = (target: string | number) => this.#navigate(() => this.view.goTo(target))
+  goToFraction = (frac: number) => this.#navigate(() => this.view.goToFraction(Math.max(0, Math.min(1, frac))))
+
+  /** Latest target wins; a pending turn is dropped. */
+  #navigate(go: () => Promise<unknown>): Promise<void> {
+    this.#turner.cancel()
+    this.#navTarget = go
+    this.#navLoop ??= (async () => {
+      try {
+        while (this.#navTarget && !this.#destroyed) {
+          const target = this.#navTarget
+          this.#navTarget = null
+          try {
+            await target()
+          } catch (err) {
+            if (!this.#navTarget) throw err // only the last target's failure is the caller's
+          }
+        }
+      } finally {
+        this.#navLoop = null
+      }
+    })()
+    return this.#navLoop
   }
 
-  /** Seek to an overall-book fraction (0..1). */
-  goToFraction(frac: number) {
-    return this.view.goToFraction(Math.max(0, Math.min(1, frac)))
-  }
-
-  /** CFI for a range in a loaded content document. Ends inside English are clamped to the
-   *  Japanese (`null` if nothing remains): a highlight never spans into a translation. */
+  /** CFI for a range in a loaded content document: snapped to its text, ends inside English
+   *  clamped to the Japanese (`null` if nothing remains), so it equals the untranslated book's. */
   cfiForSelection(doc: Document, range: Range): string | null {
     const index = this.#docIndex.get(doc)
     if (index === undefined) return null
-    try {
-      const r = clampOutOfEnglish(range.cloneRange())
+    return attempt(() => {
+      const n = normalizeTextRange(range)
+      const r = n && clampOutOfEnglish(n)
       return r ? this.view.getCFI(index, r) : null
-    } catch {
-      return null
-    }
+    }) ?? null
   }
 
-  addHighlight(cfi: string): Promise<void> {
-    return this.#highlights.add(cfi)
+  /** The start of the current page's text (a bookmark label). */
+  currentSnippet(): string {
+    const r = this.#lastRange
+    return ((r && attempt(() => selectionText(r))) || '').replace(/\s+/g, ' ').trim().slice(0, 40)
   }
 
-  removeHighlight(cfi: string): Promise<void> {
-    return this.#highlights.remove(cfi)
+  /** A temporary CSS Custom Highlight on the looked-up word, built in the iframe's realm. */
+  markLookup(doc: Document, range: Range | null): void {
+    const win = doc.defaultView as { Highlight?: new (...r: Range[]) => unknown; CSS?: { highlights?: Map<string, unknown> } } | null
+    const reg = win?.CSS?.highlights
+    const H = win?.Highlight
+    if (!reg || typeof H !== 'function') return
+    attempt(() => (range ? reg.set('tsz-lookup', new H(range)) : reg.delete('tsz-lookup')))
   }
 
-  /** Replace the highlight set. Call before `open()`: each section then draws its own
-   *  share on `create-overlay`. After open it redraws only the loaded section(s). */
-  setHighlights(cfis: Iterable<string>): void {
-    this.#highlights.set(cfis)
+  /** The saved highlight under content-doc point (x, y), via the overlayer's hit-test. */
+  highlightAt(doc: Document, x: number, y: number): { cfi: string; range: Range } | null {
+    const c = attempt(() => this.view.renderer?.getContents?.().find((c: any) => c.doc === doc))
+    const [cfi, range] = c?.overlayer?.hitTest({ x, y }) ?? []
+    return cfi ? { cfi, range } : null
   }
 
-  clearSelection(): void {
-    try {
-      this.view.deselect()
-    } catch {
-      /* ignore */
-    }
-  }
+  addHighlight = (cfi: string) => this.#highlights.add(cfi)
+  removeHighlight = (cfi: string) => this.#highlights.remove(cfi)
+  /** Call before `open()`: each section then draws its share on `create-overlay`. */
+  setHighlights = (cfis: Iterable<string>) => this.#highlights.set(cfis)
+  clearSelection = () => void attempt(() => this.view.deselect())
 
+  /** Idempotent, safe mid-open (an `open()` in flight closes what it made), and no
+   *  callback fires afterwards. */
   destroy() {
+    if (this.#destroyed) return
     this.#destroyed = true
-    this.#reopenGen++ // cancel a queued re-open
-    window.removeEventListener('resize', this.#onResize)
-    globalThis.visualViewport?.removeEventListener('resize', this.#onResize)
+    this.#navTarget = null
     this.#highlights.cancel()
-    this.#turner.cancelPending()
-    this.#docInput.abortAll()
-    this.#timers.clearAll()
+    this.#turner.cancel()
+    for (const ac of this.#docACs.values()) ac.abort()
     this.#ac.abort()
-    this.#closeBook() // an open() in flight re-checks #destroyed and closes what it made
+    this.#closeBook()
     this.view.remove()
   }
+
+  #turnTo = (t: WheelTurn) => void (t === 'forward' ? this.goForward() : t === 'backward' ? this.goBackward() : this.#turn(t))
+  #surface = { turn: this.#turnTo, crosses: (side: Side) => this.#edge(side).crosses, wheel: this.#wheel }
 
   /** The iframe covers only the text column; margin events bubble to the host (iframe
    *  events don't, so nothing is handled twice). */
   #attachHostGestures() {
-    trackGestures(
-      this.view,
-      {
-        onTap: (e) => this.#cb.onTap?.({ doc: null, ix: 0, iy: 0, px: e.clientX, py: e.clientY }),
-        onSwipe: (dir) => void this.#go(dir),
-      },
-      this.#ac.signal,
-    )
+    const onTap = (e: PointerEvent) =>
+      this.#cb.onTap?.({ doc: null, ix: 0, iy: 0, px: e.clientX, py: e.clientY, pointerType: e.pointerType })
+    trackGestures(this.view, { ...this.#surface, onTap }, this.#ac.signal)
+    trackWheel(this.view, { ...this.#surface, ...this.#cb }, this.#ac.signal)
+  }
+
+  #attachDocument(doc: Document) {
+    for (const [d, ac] of this.#docACs) {
+      if (d !== doc && d.defaultView) continue // keep live documents
+      ac.abort()
+      this.#docACs.delete(d)
+    }
+    const ac = new AbortController()
+    this.#docACs.set(doc, ac)
+    attachDocument(doc, { ...this.#surface, ...this.#cb }, ac.signal)
   }
 }

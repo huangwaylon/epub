@@ -155,13 +155,13 @@ Bundled books carry English after each unit ([translation.md](translation.md)).
 ### 5a. `applyLayout`
 
 ```ts
-const { w: vw, h: vh } = viewportSize()
-margin           = round(clamp(28, min(vw, vh) * 0.075, 80) * s.marginScale)  // px
-gap              = '6%'
-max-column-count = vw > vh && vw >= 820 ? 2 : 1       // spread only in wide landscape
-// horizontal: max-inline-size = 640 (line length), max-block-size = 880 (page height)
-// vertical:   max-inline-size = max(320, vh - 2*margin) (column height)
-//             max-block-size  = vw - 2*margin           (page width)
+// layoutFor(settings, screenMin, { vertical, imageOnly }) — reader/layout.ts; screen-based,
+// so a rotation or resize writes nothing (foliate's own grid and PATCH 8 handle columns)
+margin  = round(clamp(44, 0.06 * screenMin, 72) * s.marginScale)   // px
+gap     = clamp(3, 6 * s.marginScale, 12)                          // %
+// horizontal: inline 40em, 2 columns (foliate drops to 1 in portrait / < 820px wide)
+// vertical:   inline 64em (column height), block 36 lines, 1 column
+// image-only: one uncapped horizontal column
 ```
 
 - **Idempotent.** Every observed-attribute write re-renders the paginator even when unchanged,

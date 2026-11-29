@@ -1,41 +1,36 @@
 /** Types shared by the reader modules; the public ones are re-exported from `./index`. */
-import type { TextPoint } from '../translation'
 
-/** What we read off foliate's `relocate` event. */
+/** What we report from foliate's `relocate` event. */
 export interface RelocateDetail {
   cfi: string
+  /** Page start in the book (0..1); 1 on the last page; NaN if unknown. */
   fraction: number
   tocItem?: { id?: number; label?: string; href?: string }
-  range?: Range
 }
 
-/** A table-of-contents entry as exposed by foliate's `book.toc`. */
+/** A foliate `book.toc` entry (`id` unique in the book). */
 export interface TocItem {
-  /** Unique within the book's TOC (foliate numbers items on open). */
   id?: number
   label?: string
   href?: string
   subitems?: TocItem[]
 }
 
-/** A single tap on the reading surface (swipes and selection ends already filtered out). */
+/** A tap: `doc` null in the margin; `ix/iy` content-doc client coords, `px/py` top-window. */
 export interface TapInfo {
-  /** The content document tapped, or `null` for a margin tap (outside the iframe). */
   doc: Document | null
-  /** Iframe-local coordinates (for the caret APIs). */
   ix: number
   iy: number
-  /** Top-window coordinates (popup placement, chrome band). */
   px: number
   py: number
+  pointerType: string
 }
 
-/** A finished text selection, with viewport-relative geometry for the toolbar. */
+/** A finished text selection; `rect` in top-window coordinates (for the toolbar). */
 export interface SelectionInfo {
   doc: Document
   range: Range
-  text: string
-  /** Bounding rect in top-window coordinates. */
+  text: string // `selectionText`: no furigana or English
   rect: { left: number; top: number; width: number; height: number }
 }
 
@@ -43,30 +38,22 @@ export interface ReaderCallbacks {
   onRelocate?: (d: RelocateDetail) => void
   onLoad?: (doc: Document, index: number) => void
   onTap?: (info: TapInfo) => void
-  /** A user page turn is starting. */
-  onTurn?: () => void
+  onTurn?: () => void // a user page turn is starting
   onSelection?: (info: SelectionInfo) => void
   onSelectionCleared?: () => void
-  /** A click hit an existing highlight (foliate's overlay hit-test). */
-  onShowAnnotation?: (value: string, range: Range) => void
   /** A keydown inside a content document (iframe key events never reach the window). */
   onKey?: (e: KeyboardEvent) => void
-  /** The book carries English (`.tsuzuri-en`); fired once per book. */
-  onEnglish?: () => void
+  onLink?: () => void // an internal link was followed
+  onExternalLink?: (href: string) => void // set: foliate's `window.open` is suppressed
+  /** True if an overlay was dismissed: the wheel stroke is swallowed, not turned. */
+  dismissOverlay?: () => boolean
+  onEnglish?: () => void // the book carries English (`.tsuzuri-en`); once per book
 }
-
-/** A horizontal page turn: `goLeft` / `goRight` (reading order depends on `book.dir`). */
-export type TurnDir = 'left' | 'right'
-
-/** One character in a content document. */
-export type CharAt = TextPoint
 
 /** Minimal surface of foliate's <foliate-view> element that we use. */
 export interface FoliateView extends HTMLElement {
   book: any
   renderer: any
-  /** The last `relocate` detail (foliate's own). */
-  lastLocation?: { range?: Range }
   open(book: File | Blob | string): Promise<void>
   init(opts: { lastLocation?: string; showTextStart?: boolean }): Promise<void>
   goTo(target: string | number): Promise<any>
