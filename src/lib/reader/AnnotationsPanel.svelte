@@ -14,7 +14,8 @@
     onremove: (a: Annotation) => void
   } = $props()
 
-  let tab = $state<'highlights' | 'bookmarks'>('highlights')
+  // Opens on Bookmarks when there is nothing to show under Highlights.
+  let tab = $state<'highlights' | 'bookmarks'>(annotations.bookmarks.length && !highlightGroups().length ? 'bookmarks' : 'highlights')
 
   const groups = $derived(highlightGroups())
   const total = $derived(groups.reduce((n, g) => n + g.items.length, 0))

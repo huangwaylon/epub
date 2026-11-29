@@ -39,7 +39,7 @@ export class DefineSession {
   doc: Document | null = null // a fresh tap's live DOM (not reactive; released on close)
   positions: CharPosition[] = []
   #english: Element | null = null
-  #tinted: Document | null = null // where the looked-up word's tsz-lookup tint is
+  #tint = $state.raw<{ doc: Document; range: Range } | null>(null) // the looked-up word (tsz-lookup)
   #expanded: WeakRef<Element> | null = null // the unit whose Translation was left open: its next card opens expanded
   #deps: DefineDeps
 
@@ -48,6 +48,14 @@ export class DefineSession {
     $effect(() => {
       // The pending lookup runs as soon as the dictionary is queryable.
       if (dict.ready) untrack(() => this.open && this.outcome === 'loading' && void this.runLookup())
+    })
+    // The looked-up word's neutral tint, but not over a saved word here: on yellow it reads olive.
+    $effect(() => {
+      const t = this.open ? this.#tint : null
+      if (!t || (void annotations.items, savedRecord(this.cfi))) return
+      const c = untrack(() => this.#deps.controller())
+      c?.markLookup(t.doc, t.range)
+      return () => c?.markLookup(t.doc, null)
     })
     // While the Translation is open, mark its unit's Japanese (CSS Custom Highlight: paint only).
     $effect(() => {
@@ -100,7 +108,7 @@ export class DefineSession {
 
   #show(o: Partial<Pick<DefineSession, 'text' | 'tapOffset' | 'cfi' | 'word' | 'ruby' | 'doc' | 'positions'>>, anchor: AnchorRect, node?: Node) {
     const vertical = this.#deps.controller()?.vertical ?? false
-    this.#untint()
+    this.#tint = null
     const reset = { text: '', tapOffset: 0, ruby: [], cfi: '', word: '', headword: '', justSaved: false, doc: null, positions: [] }
     Object.assign(this, reset, o, { key: this.key + 1, open: true, anchor, vertical })
     this.#english = this.#deps.englishFor(node)
@@ -138,8 +146,7 @@ export class DefineSession {
     const ch = (i: number) => (pos[i] ? pos[i].node.data.charAt(pos[i].offset) : '')
     const word = pos.slice(start, end).map((_, i) => ch(start + i)).join('')
     this.anchor = wordAnchor(rectsInTop(doc, range), this.anchor, this.vertical) ?? this.anchor
-    controller.markLookup(doc, range)
-    this.#tinted = doc
+    this.#tint = { doc, range }
     this.cfi = cfi
     this.word = word
     // Headings and contents/links are labels, not reading.
@@ -167,13 +174,8 @@ export class DefineSession {
     void this.runLookup()
   }
 
-  #untint() {
-    if (this.#tinted) this.#deps.controller()?.markLookup(this.#tinted, null)
-    this.#tinted = null
-  }
-
   close(): void {
-    this.#untint()
+    this.#tint = null
     Object.assign(this, { open: false, anchor: null, focus: false, doc: null, positions: [] })
     this.#english = null
   }

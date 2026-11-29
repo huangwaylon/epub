@@ -36,6 +36,8 @@
   const record = $derived(session.record)
   // A record of another headword (a tap on 見上げていた's い → いる) is just "a highlight".
   const savedWord = $derived(!!record?.headword && record.headword === first?.headword)
+  // One record per headword: it may be at another occurrence, which this one doesn't show.
+  const savedElsewhere = $derived(savedWord && record!.cfi !== session.cfi)
   // A highlight is removable even when nothing matches (、 or a name inside it).
   const canSave = $derived(!session.needsDownload && !!(record || (first && session.cfi)))
 
@@ -57,9 +59,9 @@
   const posShown = (senses: Sense[], i: number) => senses[i].pos.length > 0 && (i === 0 || senses[i].pos.join() !== senses[i - 1].pos.join())
 
   // Place against the word on anchor changes and card resizes, before paint (hidden until
-  // placed). Horizontal text opens below the word, 縦書き beside the column (left, right, then
-  // above/below); the card keeps that side and its height is capped to the room there (it
-  // scrolls inside), so it never covers the word or jumps across it as it grows.
+  // placed). Horizontal text opens below the word, 縦書き beside the column (right, the text
+  // already read, then left, then above/below); the card keeps that side and its height is
+  // capped to the room there (it scrolls inside), so it never covers the word or jumps.
   let pos = $state<{ left: number; top: number } | null>(null)
   let size = $state({ w: 0, h: 0 })
   let side: 'before' | 'after' | undefined
@@ -84,9 +86,11 @@
       room = roomNearWord(a, size.w, v, opts)
     }
     const cap = Math.max(0.46 * viewportSize().h, Math.min(320, viewportSize().h - 24))
-    card.style.maxHeight = `${Math.round(Math.max(120, Math.min(cap, room)))}px`
+    card.style.maxHeight = `${Math.floor(Math.max(120, Math.min(cap, room)))}px`
     const p = placeNearWord(a, card.offsetWidth, card.offsetHeight, v, opts)
-    side ??= v && p.left >= a.right ? 'after' : v && p.left + size.w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
+    // The side locks with the first result: a small loading card fits in a narrow gap the
+    // result would then be squeezed into.
+    if (!loading) side ??= v && p.left >= a.right ? 'after' : v && p.left + size.w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
     pos = p
     placedKey = session.key
     if (fresh) session.placed(room)
@@ -174,9 +178,9 @@
           </button>
         {/if}
         {#if canSave}
-          <button class="text-btn save" class:on={!!record} onclick={record ? onremove : onsave}>
+          <button class="text-btn save" class:on={!!record} onclick={record ? onremove : onsave} title={savedElsewhere ? record!.sectionLabel : undefined}>
             <span class="hl-swatch" class:filled={!!record} aria-hidden="true"></span>
-            {savedWord ? 'Saved · Remove' : record ? 'Remove highlight' : 'Save word'}
+            {savedElsewhere ? 'Saved elsewhere · Remove' : savedWord ? 'Saved · Remove' : record ? 'Remove highlight' : 'Save word'}
           </button>
         {/if}
       </div>
@@ -254,6 +258,13 @@
   .entry > :first-child,
   .none,
   .skel,
+  /* Centred in the body's 64px minimum (a one-line "Downloading… N%" + bar sat top-heavy). */
+  .download {
+    display: grid;
+    gap: var(--sp-2);
+    align-content: center;
+    min-height: calc(64px - 2 * var(--sp-3));
+  }
   .download,
   .tr-text.first {
     padding-inline-end: var(--sp-8);

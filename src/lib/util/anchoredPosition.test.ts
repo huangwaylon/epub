@@ -96,22 +96,22 @@ describe('placeNearWord', () => {
     expect(p.top).toBe(90 + 16)
   })
 
-  it('vertical: to the left of the column when it fits, centred on the word', () => {
+  it('vertical: to the right of the column (text already read) when it fits, centred on the word', () => {
     const p = placeNearWord(word, 300, 160, true, { gap: 16 })
-    expect(p.left).toBe(600 - 16 - 300)
+    expect(p.left).toBe(624 + 16)
     expect(p.top).toBe(336 - 80)
   })
 
-  it('vertical: to the right when the left side has no room', () => {
-    const near = { left: 200, top: 300, right: 224, bottom: 372 }
-    const p = placeNearWord(near, 300, 160, true, { gap: 16 })
-    expect(p.left).toBe(224 + 16)
+  it("vertical: to the left when the right side has no room, or prefer 'before' keeps it there", () => {
+    const near = { left: 1000, top: 300, right: 1024, bottom: 372 }
+    expect(placeNearWord(near, 300, 160, true, { gap: 16 }).left).toBe(1000 - 16 - 300)
+    expect(placeNearWord(word, 300, 160, true, { gap: 16, prefer: 'before' }).left).toBe(600 - 16 - 300)
   })
 
   it('vertical: never covers the column when either side fits; clamps top/bottom', () => {
     const low = { left: 600, top: 790, right: 624, bottom: 830 }
     const p = placeNearWord(low, 300, 160, true, { gap: 16 })
-    expect(p.left + 300).toBeLessThanOrEqual(600)
+    expect(p.left).toBeGreaterThanOrEqual(624)
     expect(p.top).toBe(834 - 160 - 10)
   })
 
@@ -155,10 +155,6 @@ describe('placement defaults', () => {
 
   it("horizontal: the card's initial prefer 'after' goes below even with room above", () => {
     expect(placeNearWord(word, 300, 160, false, { gap: 16, prefer: 'after' }).top).toBe(372 + 16)
-  })
-
-  it('vertical: with no side chosen yet, left of the column first', () => {
-    expect(placeNearWord(word, 300, 160, true, { gap: 16 }).left).toBe(600 - 16 - 300)
   })
 
   it('vertical: a multi-column selection gets a toolbar beside it, horizontally disjoint', () => {

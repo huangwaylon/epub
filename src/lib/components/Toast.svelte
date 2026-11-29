@@ -58,8 +58,8 @@
   .toast button {
     pointer-events: auto;
   }
-  /* Above the reader's floating bottom bar while it shows and no sheet covers it. */
-  :global(html:has(.bar.bottom):not(:has(.sheet))) {
+  /* Above the reader's floating bottom bar while it shows (a phone sheet moves it to the top). */
+  :global(html:has(.bar.bottom)) {
     --toast-lift: calc(var(--bar-h) + var(--sp-6)); /* just above the bar (≤12px off the bottom, ≤52px tall) */
   }
   :global(html:has(.scrubber.active)) .toast {

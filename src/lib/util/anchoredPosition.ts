@@ -72,7 +72,7 @@ export function wordAnchor(parts: AnchorRect[], g: AnchorRect | null, vertical: 
 }
 
 /** Place a card next to the tapped word, never over it: above/below the word in horizontal
- *  text; beside the column in 縦書き (left, else right, else above/below). */
+ *  text; beside the column in 縦書き (right — already read — else left, else above/below). */
 export function placeNearWord(
   rect: AnchorRect,
   w: number,
@@ -93,7 +93,7 @@ export function placeNearWord(
   const fitsLeft = rect.left - gap - w >= mLeft
   const fitsRight = rect.right + gap + w <= vw - mRight
   let left: number
-  if (fitsRight && (opts.prefer === 'after' || !fitsLeft)) left = rect.right + gap
+  if (fitsRight && (opts.prefer !== 'before' || !fitsLeft)) left = rect.right + gap
   else if (fitsLeft) left = rect.left - gap - w
   // Neither side fits (phone portrait): a clamped side would cover the word.
   else return placeAnchored((rect.left + rect.right) / 2, rect.top, rect.bottom, w, h, opts)

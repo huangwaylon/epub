@@ -336,6 +336,7 @@
     contain-intrinsic-size: auto 150px auto 280px;
     padding: var(--sp-3);
     margin: calc(-1 * var(--sp-3));
+    width: calc(100% + 2 * var(--sp-3)); /* a shrink-to-fit button grew to its intrinsic size */
   }
   .card:focus-visible {
     outline-offset: 3px;

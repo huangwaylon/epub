@@ -119,6 +119,7 @@
   function maybeHintSideways() {
     if (!hasEnglish || !settings.showEnglish || settings.sidewaysHintShown) return
     if (settings.writingMode !== 'auto' || !controller?.vertical) return
+    if (hintId && toast.current?.id === hintId) return // after the first-run hint: a later page
     updateSettings({ sidewaysHintShown: true })
     const run = () => updateSettings({ writingMode: 'horizontal' }) // the writing-mode effect rebuilds
     showToast({ message: 'English runs sideways.', action: { label: 'Use horizontal', run } })
