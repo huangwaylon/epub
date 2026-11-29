@@ -19,7 +19,7 @@ hint, `Reader.svelte`), sessionStorage `tsuzuri:route` (route across one deliber
 
 | Type (store) | Fields |
 |---|---|
-| `BookMeta` (`books`) | `id` (SHA-256 hex of the bytes; OPFS file stem and dedupe key), `title` (falls back to the file name), `author` (multiple joined with `、`), `language`, `dir: 'ltr' \| 'rtl'` (page progression), `cover?: Blob` (≤320px-wide WebP), `slug?` (bundled books: the catalog slug, stable across rebuilds), `fileName`, `fileSize`, `addedAt`, `lastOpenedAt` (shelf sort, descending; bumped on import and by `touchBook`/`markOpened` on a cover tap) |
+| `BookMeta` (`books`) | `id` (SHA-256 hex of the bytes; OPFS file stem and dedupe key), `title` (falls back to the file name), `author` (multiple joined with `、`), `language`, `dir: 'ltr' \| 'rtl'` (page progression), `cover?: Blob` (320px-wide WebP thumbnail, §4), `slug?` (bundled books: the catalog slug, stable across rebuilds), `fileName`, `fileSize`, `addedAt`, `lastOpenedAt` (shelf sort, descending; bumped on import and by `touchBook`/`markOpened` on a cover tap) |
 | `ReadingProgress` (`progress`) | `bookId`, `cfi`, `fraction` (0..1 at the page **start**, TSUZURI PATCH 9; shelf ring), `label?` (TOC section), `updatedAt`. One put per `relocate` once the user has moved (a debounced write is lost to a reload) |
 | `Annotation` (`annotations`) | `id` (`crypto.randomUUID()`), `bookId`, `kind: 'highlight' \| 'bookmark'`, `cfi`, `text` (≤240 chars for highlights), `headword?`, `sectionLabel?`, `createdAt` |
 | `ReaderSettings` (`settings`, key `'reader'`) | `DEFAULT_SETTINGS` below |
@@ -223,8 +223,10 @@ Both depend only on screen size and window width, so they can't feed back into l
 re-published on `visualViewport`/window `resize` and `orientationchange`; writes are
 rAF-coalesced, `--app-height` is gated at 2px, and both are re-asserted at `load` and 300 ms
 later. A `scroll` listener pins the overflow-hidden root at 0 (focus and anchors can still
-scroll it). `viewportSize()` falls back to the layout viewport while pinch-zoomed; the reader
-geometry ([reader-engine.md](./reader-engine.md) "Layout") and `anchoredPosition.ts` use it.
+scroll it). `viewportSize()` falls back to the layout viewport while pinch-zoomed; the
+chrome-toggle band (`Reader.svelte`), the card height cap (`DictionaryPopup.svelte`) and
+`anchoredPosition.ts` use it. Paginator geometry doesn't: `layout.ts` derives it from the
+screen ([reader-engine.md](./reader-engine.md#5-layout)).
 A bare `100dvh` on a screen-tall element reintroduces the bug.
 
 ## 7. iOS constraints
