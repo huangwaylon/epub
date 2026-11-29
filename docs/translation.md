@@ -14,6 +14,7 @@ public/books/                   build output (committed): <slug>.epub, <slug>.we
 ```
 
 ```sh
+npm --prefix scripts install     # once: sharp (covers), outside the root lockfile
 npm run books:extract -- <slug>   # (re)write en/*.json units from source.epub, keeping existing English
 npm run books:build               # all books → public/books/ (deterministic for a given sharp version; ids are SHA-256)
 npm run books:build -- <slug>     # one book
