@@ -106,6 +106,34 @@ const resolveURL = (url, relativeTo) => {
     }
 }
 
+// TSUZURI PATCH (13): a content document is a same-origin blob, so a book's script would
+// get the app's storage. The iframe keeps `allow-scripts` (WebKit needs it for listeners
+// attached from the parent), so (X)HTML gets a CSP <meta> first in <head>, ahead of any
+// <link>/<style>: no script, frame or object, and only blob:/data: subresources (no
+// network). SVG ignores a meta CSP, so its scripts and handlers are stripped instead.
+const CONTENT_CSP = "script-src 'none'; object-src 'none'; frame-src 'none'; "
+    + "default-src blob: data:; img-src blob: data:; font-src blob: data:; "
+    + "media-src blob: data:; style-src blob: data: 'unsafe-inline'"
+const sandboxContent = (doc, mediaType) => {
+    // Also covers a <script> placed before <head>, which would run ahead of the meta.
+    for (const el of doc.querySelectorAll('script')) el.remove()
+    if (mediaType === MIME.SVG) {
+        for (const el of doc.querySelectorAll('iframe, object, embed')) el.remove()
+        for (const el of doc.querySelectorAll('*')) for (const { name, value } of [...el.attributes])
+            if (/^on/i.test(name) || /^\s*javascript:/i.test(value)) el.removeAttribute(name)
+        return
+    }
+    const root = doc.documentElement
+    if (!root) return
+    const ns = root.namespaceURI
+    let head = doc.head ?? root.querySelector(':scope > head')
+    if (!head) head = root.insertBefore(doc.createElementNS(ns, 'head'), root.firstChild)
+    const meta = doc.createElementNS(ns, 'meta')
+    meta.setAttribute('http-equiv', 'Content-Security-Policy')
+    meta.setAttribute('content', CONTENT_CSP)
+    head.insertBefore(meta, head.firstChild)
+}
+
 const isExternal = uri => /^(?!blob)\w+:/i.test(uri)
 
 // like `path.relative()` in Node.js
@@ -858,7 +886,7 @@ class Loader {
             for (const el of doc.querySelectorAll('[style]'))
                 el.setAttribute('style',
                     await this.replaceCSS(el.getAttribute('style'), href, parents))
-            // TODO: replace inline scripts? probably not worth the trouble
+            sandboxContent(doc, item.mediaType) // TSUZURI PATCH (13)
             const result = new XMLSerializer().serializeToString(doc)
             return this.createURL(href, result, item.mediaType, parent)
         }

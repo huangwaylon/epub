@@ -44,6 +44,7 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 | 10 | `overlayer.js` `redraw` | Chunked, 24 per task (a sync redraw of ~1,000 highlights blocked a turn); elements may be null mid-sweep. |
 | 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); the only element rects kept are inline-sized `img`/`svg` (gaiji: not `display:block`, at most 2 line-heights); `hitTest` uses the same rects. |
 | 12 | `paginator.js` `#display` | A rejected section load (resolved as `{}`) keeps the current section instead of setting `#index` to `undefined`. |
+| 13 | `epub.js` `Loader#loadReplaced` (`sandboxContent`) | Book scripts can't run: content docs are same-origin blobs (full access to the app's storage) and the iframe keeps `allow-scripts`. (X)HTML gets a CSP `<meta>` first in `<head>` (no script/object/frame; only `blob:`/`data:` subresources, so no network; inline styles allowed for our injected CSS); `<script>` elements are removed everywhere (one before `<head>` would precede the meta). SVG spine docs ignore a meta CSP, so their `on*` / `javascript:` attributes and `iframe`/`object`/`embed` are stripped too. |
 
 ---
 
@@ -54,7 +55,7 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 | `<foliate-view>` member | Behaviour |
 | --- | --- |
 | `open(book)` | `makeBook`, pick renderer, wire renderer events. No paint. |
-| `init({lastLocation, showTextStart})` | Go to `lastLocation`, else the bodymatter landmark (or first linear section). First paint. |
+| `init({lastLocation, showTextStart})` | Go to `lastLocation`, else the bodymatter landmark (or first linear section). First paint. A CFI into a missing section resolves to `{index: -1}` and paints nothing, so `ReaderController.open` then falls back to the saved fraction (else the text start) and throws if still empty. |
 | `goTo(target)` / `goToFraction(frac)` | CFI / href / index, or a whole-book fraction. Not animated. |
 | `goLeft()` / `goRight()` | Honour `book.dir` (`goLeft` = `next()` in rtl). Raw `prev`/`next` are never called. |
 | `getSectionFractions()`, `getCFI(index, range)`, `resolveCFI(cfi)` | Section start fractions; build a CFI; resolve to `{index, anchor}` synchronously. |
@@ -211,7 +212,8 @@ book's CSS and our `!important` override still win). Only that marker counts: gu
 
 - Content is in an iframe with `sandbox="allow-same-origin allow-scripts"` (both needed for
   events in WebKit) inside a **closed** shadow root; the console's sandbox-escape warning is
-  expected. The only handle to a content document is the `load` event's `doc` (DEV:
+  expected. Book scripts never run: patch 13's CSP (no CSP on `index.html`: GitHub Pages sends
+  no headers, and a meta CSP there risks the SW/worker). The only handle to a content document is the `load` event's `doc` (DEV:
   `window.__tsuzuri`, [development.md](development.md)).
 - The container query (`orientation: portrait` or `max-width: 819px`, patch 8) drops
   horizontal text to one column; `.vertical` pins `--_max-column-count-spread: 1` (one tier).
