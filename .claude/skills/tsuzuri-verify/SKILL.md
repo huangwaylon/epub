@@ -17,12 +17,12 @@ harness, checklist, on-device).
 1. **Gates:** `npm run check` and `npm test` clean; `npm run build` for build/PWA changes.
 2. **Serve:** `npm run dev` (restart after editing `vite.config.ts`). Test book:
    `test-books/tsuki-to-neko.epub` (regenerate with `node scripts/make-test-epub.mjs`). For
-   English, download a bundled book from the shelf's included books.
+   English, download a bundled book from the shelf's **Included books**.
 3. **Drive the app** — pick one:
    - **chrome-devtools MCP** (interactive; load the tools via ToolSearch): `new_page` →
      `resize_page` **1210×834** (then 393×852 and desktop) → dev URL → `upload_file` on
      **Import book** → open the book → download the dictionary (shelf Settings or the card's
-     **Download**). Snapshots expose iframe text nodes with uids; `take_screenshot` as you go.
+     **Download dictionary**). Snapshots expose iframe text nodes with uids; `take_screenshot` as you go.
    - **`scripts/e2e/lib.mjs`** (scripted, several viewports): `serve`, `launch(device, url)`,
      `openBookByTitle(page, '月と猫')`, then `visibleGlyphs` / `tap` / `swipe` / `realSwipe` /
      `shot` / `logs`. Ready-made checks: `shelf.mjs`, `english.mjs`, `perf.mjs`.

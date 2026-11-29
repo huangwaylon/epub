@@ -114,8 +114,9 @@ The expected behaviour is CLAUDE.md's *Interaction model*; walk it on each size:
 - Tap a glyph → card and tint; conjugations deinflect (美しかった → 美しい); the first/last
   glyph of a column (under the bar band) defines too. Footer: **Saved · Remove**, **Saved
   elsewhere · Remove**, **Remove highlight** or **Save word**. Tap a saved word: no spliced-in
-  furigana (決けっ心 is the regression).
-- With the card or selection toolbar open, the first tap, key or wheel stroke only dismisses.
+  furigana (決けっ心 means ruby leaked in).
+- With the card or selection toolbar open, the first tap, turn key or wheel stroke only
+  dismisses.
 - Band tap toggles the bars and doesn't press the button appearing under the finger; other
   blank taps hide them; a touch tap never turns.
 - Drag-select → Highlight / Copy; scrubber drag (a plain tap must not seek); bookmark listed in
