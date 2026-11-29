@@ -103,54 +103,102 @@ describe('Overlayer chunked redraw (TSUZURI PATCH 10)', () => {
   })
 })
 
-// Text nodes for TSUZURI PATCH 11: `en` ones sit inside a `.tsuzuri-en` translation.
-const text = (en: boolean, r = rect) => ({
-  nodeType: 3,
-  rects: [r],
-  parentElement: { closest: (sel: string) => (en && sel === '.tsuzuri-en' ? {} : null) },
+// Nodes for TSUZURI PATCH 11, in document (walker) order. `en` ones sit inside a
+// `.tsuzuri-en` translation. Text rects carry the offsets the patch clipped them to.
+type N = {
+  nodeType: number
+  rect: typeof rect
+  len?: number
+  localName?: string
+  display?: string
+  parentElement: { closest: (sel: string) => object | null }
+}
+const parent = (en: boolean) => ({ closest: (sel: string) => (en && sel === '.tsuzuri-en' ? {} : null) })
+const text = (en = false, r = rect): N => ({ nodeType: 3, rect: r, len: 5, parentElement: parent(en) })
+const img = (r = rect, { en = false, display = 'inline', localName = 'img' } = {}): N => ({
+  nodeType: 1,
+  rect: r,
+  localName,
+  display,
+  parentElement: parent(en),
 })
-type T = ReturnType<typeof text>
-function multiNodeRange(nodes: T[]) {
-  let cur: T | null = null
-  const root = {
-    nodeType: 1,
-    ownerDocument: {
-      createTreeWalker: () => {
-        let i = -1
-        return {
-          set currentNode(n: T) {
-            i = nodes.indexOf(n)
-          },
-          nextNode: () => nodes[++i] ?? null,
-        }
-      },
-      createRange: () => ({
-        selectNodeContents: (n: T) => (cur = n),
-        setStart() {},
-        setEnd() {},
-        getClientRects: () => cur!.rects,
-      }),
+
+/** A range over nodes[start..end] (indices), clipped to `so`/`eo` in the end text nodes.
+ *  comparePoint/intersectsNode are derived from node positions like the real DOM's;
+ *  `early: false` disables the walker's early exit (comparePoint never says "after"). */
+function rangeOver(nodes: N[], start: number, end: number, { so = 1, eo = 3, early = true, seed = true } = {}) {
+  let cur: { n: N; from: number; to: number } | null = null
+  const at = (n: unknown) => nodes.indexOf(n as N)
+  const doc = {
+    defaultView: {
+      getComputedStyle: (n: N) => ({ display: n.display, lineHeight: '20px', fontSize: '16px' }),
     },
+    createTreeWalker: () => {
+      let i = -1
+      return {
+        set currentNode(n: N) {
+          i = at(n)
+        },
+        nextNode: () => nodes[++i] ?? null,
+      }
+    },
+    createRange: () => ({
+      selectNodeContents: (n: N) => (cur = { n, from: 0, to: n.len ?? 0 }),
+      setStart: (n: N, o: number) => (cur!.from = o),
+      setEnd: (n: N, o: number) => (cur!.to = o),
+      getClientRects: () => [{ ...cur!.n.rect, from: cur!.from, to: cur!.to }],
+    }),
   }
+  for (const n of nodes)
+    Object.assign(n, {
+      getClientRects: () => [n.rect],
+      getBoundingClientRect: () => ({ width: n.rect.right - n.rect.left, height: n.rect.bottom - n.rect.top }),
+    })
+  const root = { nodeType: 1, ownerDocument: doc }
   return {
     commonAncestorContainer: root,
-    startContainer: nodes[0],
-    endContainer: nodes[nodes.length - 1],
-    comparePoint: () => 0,
-    intersectsNode: () => true,
+    // seed: false → an element start container, so the walk begins at the root
+    startContainer: seed ? nodes[start] : root,
+    startOffset: so,
+    endContainer: nodes[end],
+    endOffset: eo,
+    comparePoint: (n: N) => (at(n) < start ? -1 : early && at(n) > end ? 1 : 0),
+    intersectsNode: (n: N) => at(n) >= start && at(n) <= end,
   }
 }
 
-describe('Overlayer skips English (TSUZURI PATCH 11)', () => {
+function rectsOf(range: unknown) {
+  let got: Record<string, unknown>[] = []
+  const o = new Overlayer()
+  o.add('k', range, ((rects: Record<string, unknown>[]) => ((got = [...rects]), new FakeEl())) as never)
+  return { o, got }
+}
+
+describe('Overlayer text-node rects (TSUZURI PATCH 11)', () => {
   const far = { left: 50, top: 50, right: 60, bottom: 60 }
+  const out = { left: 90, top: 90, right: 99, bottom: 99 }
+
+  it('clips the first and last text nodes to the range offsets', () => {
+    const { got } = rectsOf(rangeOver([text(), text(), text()], 0, 2, { so: 1, eo: 3 }))
+    expect(got.map((r) => [r.from, r.to])).toEqual([
+      [1, 5],
+      [0, 5],
+      [0, 3],
+    ])
+  })
+
+  it('paints nothing outside the range, with or without the early exit', () => {
+    const nodes = () => [text(false, out), text(), text(), text(false, out), text(false, out)]
+    for (const early of [true, false])
+      for (const seed of [true, false]) {
+        const { got } = rectsOf(rangeOver(nodes(), 1, 2, { early, seed }))
+        expect(got.map((r) => r.left)).toEqual([0, 0])
+      }
+  })
+
   it('paints no rect over a .tsuzuri-en across a translated unit', () => {
-    const o = new Overlayer()
-    let got: unknown[] = []
-    o.add('k', multiNodeRange([text(false), text(true, far), text(false)]), ((rects: unknown[]) => {
-      got = rects
-      return new FakeEl()
-    }) as never)
-    expect(got).toEqual([rect, rect])
+    const { o, got } = rectsOf(rangeOver([text(), text(true, far), text()], 0, 2))
+    expect(got).toHaveLength(2)
     expect(o.hitTest({ x: 55, y: 55 })).toEqual([])
     expect((o.hitTest({ x: 5, y: 5 }) as unknown[])[0]).toBe('k')
   })
@@ -160,5 +208,22 @@ describe('Overlayer skips English (TSUZURI PATCH 11)', () => {
     const node = text(true)
     o.add('en', { commonAncestorContainer: node, getClientRects: () => [rect] }, draw)
     expect(o.hitTest({ x: 5, y: 5 })).toEqual([])
+  })
+
+  it('keeps an inline gaiji image, drops block, large and English images', () => {
+    const gaiji = { left: 20, top: 0, right: 36, bottom: 16 }
+    const big = { left: 0, top: 0, right: 400, bottom: 600 }
+    const nodes = [
+      text(),
+      img(gaiji),
+      img(gaiji, { localName: 'svg' }),
+      img(gaiji, { display: 'block' }),
+      img(big),
+      img(gaiji, { en: true }),
+      { ...img(big), localName: 'p' },
+      text(),
+    ]
+    const { got } = rectsOf(rangeOver(nodes, 0, 7))
+    expect(got.map((r) => r.left)).toEqual([0, 20, 20, 0])
   })
 })

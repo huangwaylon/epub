@@ -119,8 +119,6 @@ const getVisibleRange = (doc, start, end, mapRect) => {
         }
         return FILTER_SKIP
     }
-    // TSUZURI PATCH (4): a teardown/section swap can leave a body-less document.
-    if (!doc?.body) return null
     const walker = doc.createTreeWalker(doc.body, filter, { acceptNode })
     const nodes = []
     for (let node = walker.nextNode(); node; node = walker.nextNode())
@@ -499,23 +497,18 @@ export class Paginator extends HTMLElement {
                 minmax(var(--_margin), 1fr)
                 minmax(0, var(--_max-height))
                 minmax(var(--_margin), 1fr);
+            /* TSUZURI PATCH (8): vertical text never stacks two tiers in either
+               orientation (spread 1; upstream's portrait .vertical override dropped).
+               Narrow windows get one column too (the max-width query). */
             &.vertical {
-                --_max-column-count-spread: var(--_max-column-count-portrait);
+                --_max-column-count-spread: 1;
                 --_max-width: var(--_max-block-size);
                 --_max-height: calc(var(--_max-inline-size) * var(--_max-column-count-spread));
             }
-            /* TSUZURI PATCH (8): narrow windows get one column too; vertical text
-               never stacks two tiers (both orientations). */
             @container (orientation: portrait) or (max-width: 819px) {
                 & {
                     --_max-column-count-spread: var(--_max-column-count-portrait);
                 }
-                &.vertical {
-                    --_max-column-count-spread: var(--_max-column-count);
-                }
-            }
-            &.vertical {
-                --_max-column-count-spread: 1;
             }
         }
         #background {
@@ -639,8 +632,8 @@ export class Paginator extends HTMLElement {
         })
 
         this.#mediaQueryListener = () => {
-            // TSUZURI PATCH (4)(6): ignore after destroy / while body-less
-            if (this.#destroyed || !this.#view?.document?.body) return
+            // TSUZURI PATCH (4): ignore while body-less (destroy() removes this listener)
+            if (!this.#view?.document?.body) return
             this.#background.style.background = getBackground(this.#view.document)
         }
         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
@@ -989,8 +982,12 @@ export class Paginator extends HTMLElement {
     async #display(promise) {
         const { index, src, anchor, onLoad, select } = await promise
         // TSUZURI PATCH (4)(6): re-check after every await so a late load can't
-        // assign #view (or scroll) after destroy.
-        if (this.#destroyed) return
+        // assign #view (or scroll) after destroy; release a section loaded for a
+        // torn-down reader (destroy() unloaded only the previous #index).
+        if (this.#destroyed) { if (src) this.sections[index]?.unload?.(); return }
+        // TSUZURI PATCH (12): a rejected section load resolves to `{}`; stay on the
+        // current section rather than setting #index to undefined.
+        if (index == null) return
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
@@ -1007,14 +1004,17 @@ export class Paginator extends HTMLElement {
             }
             const beforeRender = this.#beforeRender.bind(this)
             await view.load(src, afterLoad, beforeRender)
-            if (this.#destroyed) return view.destroy()
+            // TSUZURI PATCH (6): this view is already destroyed, and destroy() unloaded
+            // sections[index] (#index was set above).
+            if (this.#destroyed) return
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
                     doc: view.document, index,
                     attach: overlayer => view.overlayer = overlayer,
                 },
             }))
-            this.#view = view
+            // TSUZURI PATCH (6): no `this.#view = view`: #createView() set it, and a
+            // newer display may have replaced it since.
         }
         if (!this.#view?.document?.body) return
         await this.scrollToAnchor((typeof anchor === 'function'

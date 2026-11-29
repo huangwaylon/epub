@@ -4,20 +4,37 @@ const createSVGElement = tag =>
 // TSUZURI PATCH (11): draw from text-node rects only. A range's getClientRects() also
 // returns the border box of every element it fully contains, so a passage spanning a
 // whole <p> painted a bar over that paragraph's entire column box (empty area included).
+// The one element kept is an inline-sized image (gaiji <img>/<svg>) fully in the range;
+// block or large illustrations stay unpainted.
 // Text inside inserted English (`.tsuzuri-en`, docs/translation.md) is never painted or hit.
 const inEnglish = n => !!n.parentElement?.closest?.('.tsuzuri-en')
+const isImage = n => n.localName === 'img' || n.localName === 'svg'
+const inlineImage = (doc, el) => {
+    const style = doc.defaultView.getComputedStyle(el)
+    if (style.display === 'block') return false
+    const { width, height } = el.getBoundingClientRect()
+    const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5
+    return Math.min(width, height) <= line * 2
+}
 const textRects = range => {
     const root = range.commonAncestorContainer
     if (root?.nodeType !== 1) return root && inEnglish(root) ? [] : range.getClientRects()
     const doc = root.ownerDocument
-    const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
+    const walker = doc.createTreeWalker(root, 5 /* NodeFilter.SHOW_ELEMENT | SHOW_TEXT */)
     const r = doc.createRange()
     const out = []
-    // Seed at the start text node and stop past the end (not the whole ancestor subtree).
+    // Seed at the start text node; stopping past the end is an early exit only
+    // (intersectsNode is the filter).
     const s = range.startContainer
     for (let n = s.nodeType === 3 ? (walker.currentNode = s) : walker.nextNode(); n; n = walker.nextNode()) {
         if (range.comparePoint(n, 0) > 0) break
+        const el = n.nodeType === 1
+        if (el && !isImage(n)) continue
         if (!range.intersectsNode(n) || inEnglish(n)) continue
+        if (el) {
+            if (inlineImage(doc, n)) out.push(...n.getClientRects())
+            continue
+        }
         r.selectNodeContents(n)
         if (n === range.startContainer) r.setStart(n, range.startOffset)
         if (n === range.endContainer) r.setEnd(n, range.endOffset)

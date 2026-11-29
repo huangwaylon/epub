@@ -37,12 +37,13 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 | 3 | `paginator.js` `#turnPage`, `#scrollNext`/`#scrollPrev` | Resolves as soon as the turn lands (no `wait(100)`; `reader/turns.ts` serialises turns; assumes `animated` off), and a crossing loads the next section without scrolling onto the blank sentinel page. |
 | 4 | `paginator.js` `View#render`, `Paginator#render`, resize | Bail while the iframe has no `documentElement`/`body` (a resize mid-swap threw `createTreeWalker(null)`). |
 | 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter rejects `.tsuzuri-en`, so CFIs equal the untranslated book's; boundaries inside English move out of it (`.tsuzuri-ja` books stay unfiltered). Tested in `translation.test.ts`. |
-| 6 | `paginator.js` | Lifecycle: `#destroyed` flag first in `destroy()`, observers disconnected, late `fonts.ready` / observer / load callbacks bail, the overlayer is disposed. A site needing (4) and (6) has one guard tagged `(4)(6)`. |
-| 7 | `paginator.js` `setImageSize` | Horizontal image `max-height` is the inset layout height (no second margin subtraction). |
-| 8 | `paginator.js` container query | Portrait or under 820 px wide gets one column; vertical text never stacks two tiers. |
+| 6 | `paginator.js` | Lifecycle: `#destroyed` flag first in `destroy()`, observers disconnected, late `fonts.ready` / observer / load callbacks bail (a section loaded for a torn-down reader is unloaded), the overlayer is disposed. `#display` no longer re-assigns `#view` (`#createView` did). A site needing (4) and (6) has one guard tagged `(4)(6)`. |
+| 7 | `paginator.js` `setImageSize` | Horizontal image `max-height` is the inset layout height (no second margin subtraction). Image-only pages zero their wrappers' margins (`styles.ts`) so the image can't overflow onto a blank page. |
+| 8 | `paginator.js` container query | Portrait or under 820 px wide gets one column; vertical text never stacks two tiers (`.vertical` sets spread 1; upstream's portrait `.vertical` override is dropped). |
 | 9 | `view.js` relocate | `fraction` is the page **start** (progress, shelf ring). |
 | 10 | `overlayer.js` `redraw` | Chunked, 24 per task (a sync redraw of ~1,000 highlights blocked a turn); elements may be null mid-sweep. |
-| 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); `hitTest` uses the same rects. |
+| 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); the only element rects kept are inline-sized `img`/`svg` (gaiji: not `display:block`, at most 2 line-heights); `hitTest` uses the same rects. |
+| 12 | `paginator.js` `#display` | A rejected section load (resolved as `{}`) keeps the current section instead of setting `#index` to `undefined`. |
 
 ---
 
@@ -346,8 +347,8 @@ hard-wrapped source line adds no space). A selection wholly inside English copie
 `destroyed` and a generation int are re-checked after every await. A first-run hint toast
 (Tap/Click copy) shows once and closes when a card opens.
 
-**Settings effects** (controls only call `updateSettings`): appearance keys →
-`applyAppearance`; `marginScale` → `applyLayout`; `writingMode` → `start()` again at
+**Settings effects** (controls only call `updateSettings`): appearance keys and
+`marginScale` → `applyAppearance`, which re-applies the layout (no separate margin effect); `writingMode` → `start()` again at
 `lastCFI` (the Display popover stays open, focus doesn't move, chapters rebuilt);
 `showEnglish` (skipping its mount run, not during a rebuild) → `dismissOverlay()`,
 `applyAppearance` (keeps the page), `maybeHintSideways`. The once-per-install sideways toast
