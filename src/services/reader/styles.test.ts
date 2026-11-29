@@ -66,6 +66,13 @@ describe('appearanceCSS', () => {
     expect(css({ writingMode: 'vertical' })).toMatch(/html\[data-tsz-imageonly\][^{]*\{ writing-mode: horizontal-tb !important/)
   })
 
+  it('zeroes wrapper margins on image-only pages, then centres the image', () => {
+    const c = css()
+    const reset = c.indexOf('html[data-tsz-imageonly] :is(body, body *) { margin: 0 !important; }')
+    expect(reset).toBeGreaterThan(-1)
+    expect(c.indexOf('html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto !important; }')).toBeGreaterThan(reset)
+  })
+
   it('marks the translated unit with a background wash (text-decoration fails in vertical columns)', () => {
     expect(css()).toMatch(/::highlight\(tz-unit\) \{ background-color: color-mix\(in srgb, #c33 14%/)
   })

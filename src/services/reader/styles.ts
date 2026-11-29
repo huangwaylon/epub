@@ -115,7 +115,10 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
     rt { font-size: .5em; line-height: 1; -webkit-user-select: none; user-select: none; }
     ruby { ruby-overhang: auto; }
     html[data-tsz-imageonly], html[data-tsz-imageonly] body { writing-mode: horizontal-tb !important; }
-    html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto; }
+    /* Wrapper margins (even inline ones) plus a full-column max-height (foliate PATCH 7)
+       would overflow onto a blank page; the image itself is centred by the later rule. */
+    html[data-tsz-imageonly] :is(body, body *) { margin: 0 !important; }
+    html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto !important; }
     ${theme === 'sepia' ? 'img, svg image { mix-blend-mode: multiply; }' : theme === 'dark' ? 'img { filter: brightness(.7); }' : ''}
     pre { white-space: pre-wrap !important; }
   `
