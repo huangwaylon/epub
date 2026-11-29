@@ -1,5 +1,5 @@
 import type { BookMeta, ReadingProgress } from '../services/types'
-import { importEpub, listBooks, pendingDelete, purgeBook, touchBook } from '../services/library'
+import { importEpub, importFailure, listBooks, pendingDelete, purgeBook, touchBook } from '../services/library'
 import { getAllProgress } from '../services/storage/db'
 import { showToast, showUndo } from './toast.svelte'
 
@@ -58,7 +58,7 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
   const all = Array.from(files)
   const list = all.filter(isEpub)
   const skipped = all.filter((f) => !isEpub(f)).map((f) => f.name)
-  const failed: string[] = []
+  const failed = new Map<string, string[]>() // sentence → file names
   const restored: string[] = []
   let dupes = 0
   library.importing += list.length
@@ -70,7 +70,8 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
         else if (res.existed) dupes += 1
         if (list.length > 1) void refreshLibrary()
       } catch (err) {
-        failed.push(file.name)
+        const why = importFailure(err)
+        failed.set(why, [...(failed.get(why) ?? []), file.name])
         console.error('Import failed for', file.name, err)
       } finally {
         library.importing -= 1
@@ -82,10 +83,7 @@ export async function importFiles(files: FileList | File[]): Promise<void> {
   }
   // One toast for the whole selection: a standalone iOS PWA has no visible console.
   const msg: string[] = []
-  if (failed.length)
-    msg.push(
-      `${quoted(failed)} couldn’t be opened. ${failed.length === 1 ? 'It' : 'They'} may be damaged or DRM-protected.`,
-    )
+  for (const [why, names] of failed) msg.push(why.replace('{}', quoted(names)))
   if (skipped.length) msg.push(`${quoted(skipped)} ${skipped.length === 1 ? 'isn’t an EPUB' : 'aren’t EPUBs'}.`)
   if (msg.length) showToast({ message: msg.join(' '), duration: 6000 })
   else if (restored.length) showToast({ message: `Restored ${quoted(restored)}` })

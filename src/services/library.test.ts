@@ -113,6 +113,35 @@ describe('importEpub', () => {
     expect(await (await db.db()).getAll('bookBlobs')).toEqual([])
   })
 
+  const encryption = (uri: string, algorithm: string) => `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/>
+    <enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData>
+</encryption>`
+  const bookWith = (xml: string | null) => ({
+    metadata: { title: 'D' },
+    sections: [{ id: 'OEBPS/Text/ch 1.xhtml' }],
+    resources: {
+      manifest: [
+        { href: 'OEBPS/Text/ch 1.xhtml', mediaType: 'application/xhtml+xml' },
+        { href: 'OEBPS/Fonts/a.otf', mediaType: 'font/otf' },
+      ],
+    },
+    loadText: async (name: string) => (name === 'META-INF/encryption.xml' ? xml : null),
+  })
+
+  it('rejects an EPUB whose chapters are encrypted as drm; font obfuscation still imports', async () => {
+    const { lib, db, makeBook } = await fresh()
+    makeBook.mockResolvedValueOnce(bookWith(encryption('OEBPS/Text/ch%201.xhtml', 'http://www.w3.org/2001/04/xmlenc#aes128-cbc')))
+    const err = await lib.importEpub(epub()).catch((e) => e)
+    expect(err).toMatchObject({ code: 'drm' })
+    expect(lib.importFailure(err)).toBe('{} can’t be opened: DRM-protected.')
+    expect(await (await db.db()).getAll('bookBlobs')).toEqual([])
+    // A vendor algorithm on a font only: not DRM on the text.
+    makeBook.mockResolvedValueOnce(bookWith(encryption('OEBPS/Fonts/a.otf', 'http://vendor.example/obfuscation')))
+    expect((await lib.importEpub(epub())).book.title).toBe('D')
+  })
+
   it('a checksum mismatch stores nothing; known metadata skips the parse', async () => {
     const { lib, db, makeBook } = await fresh()
     makeBook.mockClear()
@@ -227,6 +256,15 @@ describe('deferred delete', () => {
   })
 })
 
+describe('importFailure', () => {
+  it('keeps ImportError copy, names a full disk, and is generic otherwise', async () => {
+    const lib = await import('./library')
+    expect(lib.importFailure(new lib.ImportError('empty'))).toBe('{} can’t be opened: no readable pages.')
+    expect(lib.importFailure(new DOMException('q', 'QuotaExceededError'))).toMatch(/^Not enough storage to import \{\}\. Free up space/)
+    expect(lib.importFailure(new Error('Failed to fetch dynamically imported module'))).toBe('Couldn’t import {}.')
+  })
+})
+
 describe('import toasts', () => {
   it('names up to three failed files, then +N more', async () => {
     vi.stubGlobal('navigator', {})
@@ -237,6 +275,6 @@ describe('import toasts', () => {
     const toast = await import('../stores/toast.svelte')
     const files = ['a', 'b', 'c', 'd'].map((n, i) => new File([new Uint8Array([i])], `${n}.epub`))
     await store.importFiles(files)
-    expect(toast.toast.current?.message).toMatch(/^“a.epub”, “b.epub”, “c.epub” \+1 more couldn’t be opened/)
+    expect(toast.toast.current?.message).toMatch(/^“a.epub”, “b.epub”, “c.epub” \+1 more can’t be opened: damaged or not an EPUB\./)
   })
 })
