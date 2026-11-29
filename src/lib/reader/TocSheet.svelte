@@ -12,7 +12,8 @@
     onnavigate: (href: string) => void
   } = $props()
 
-  // foliate gives every TOC item a unique id (labels and hrefs repeat, e.g. two "挿絵").
+  // foliate's TOCProgress gives every TOC item a unique id (labels and hrefs repeat, e.g. two
+  // "挿絵"); it keys the {#each} below.
   type Row = { id?: number; label: string; href?: string; depth: number }
   const flatten = (items: TocItem[], depth = 0): Row[] =>
     items.flatMap((it) => [{ id: it.id, label: it.label?.trim() || '—', href: it.href, depth }, ...flatten(it.subitems ?? [], depth + 1)])

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { DEFAULT_SETTINGS } from '../types'
 
@@ -40,7 +40,9 @@ describe('isImageOnly', () => {
 
 describe('deriveBookDir', () => {
   const cases: [Parameters<typeof mod.deriveBookDir>, 'ltr' | 'rtl'][] = [
-    [['auto', undefined, true, 'ltr'], 'rtl'], // no ppd, 縦書き text: upgrade
+    [['auto', null, true, 'ltr'], 'rtl'], // no ppd (foliate: null), 縦書き text: upgrade
+    [['auto', undefined, true, 'ltr'], 'rtl'],
+    [['auto', 'ltr', true, 'ltr'], 'ltr'], // declared ltr: a vertical title page doesn't flip the book
     [['auto', 'ltr', false, 'ltr'], 'ltr'],
     [['auto', 'rtl', false, 'ltr'], 'rtl'],
     [['auto', 'ltr', false, 'rtl'], 'rtl'], // never back (a horizontal section after a vertical one)
@@ -51,6 +53,7 @@ describe('deriveBookDir', () => {
 })
 
 describe('ReaderController.applyAppearance', () => {
+  afterEach(() => vi.unstubAllGlobals())
   it('sets the stylesheet before the layout write that renders', () => {
     const calls: string[] = []
     const view: any = { style: {}, addEventListener() {} }
@@ -67,6 +70,5 @@ describe('ReaderController.applyAppearance', () => {
     c.applyAppearance({ ...DEFAULT_SETTINGS, fontScale: 1.2 })
     expect(calls[0]).toBe('styles')
     expect(calls.at(-1)).toBe('attr:max-inline-size')
-    vi.unstubAllGlobals()
   })
 })

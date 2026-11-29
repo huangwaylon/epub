@@ -122,6 +122,7 @@ describe('trackGestures', () => {
     fire(t, 'pointercancel', pt(440, 60))
     fire(t, 'pointerup', pt(440, 70))
     expect(turns).toEqual(['right'])
+    expect(taps).toEqual([])
     const b = setup(false)
     fire(b.t, 'pointerdown', pt(500, 0))
     fire(b.t, 'pointercancel', pt(500, 30))

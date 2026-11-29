@@ -82,13 +82,8 @@
     if (fresh) side = undefined
     const w = card.offsetWidth // this card's, not the previous card's
     const room = (prefer?: 'before' | 'after') => roomNearWord(a, w, v, { gap: 16, margin: 12, prefer })
-    let prefer = side ?? (v ? undefined : ('after' as const))
-    // A cramped side (a word near the bottom) gives way to a roomier one.
-    if (prefer) {
-      const chosen = chooseSide(prefer, room(prefer), room(prefer === 'after' ? 'before' : 'after'))
-      if (chosen !== side) side = undefined
-      prefer = chosen
-    }
+    // Until the side locks, a cramped below (a word near the bottom) gives way to a roomier above.
+    const prefer = side ?? (v ? undefined : chooseSide('after', room('after'), room('before')))
     const opts = { gap: 16, margin: 12, prefer }
     const r = room(prefer)
     const cap = Math.max(0.46 * viewportSize().h, Math.min(320, viewportSize().h - 24))

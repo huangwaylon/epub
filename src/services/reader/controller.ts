@@ -62,12 +62,12 @@ export function isImageOnly(body: Element | null): boolean {
  *  lowered again (a mixed book must not flap). */
 export function deriveBookDir(
   writingMode: ReaderSettings['writingMode'],
-  spineDir: string | undefined,
+  spineDir: string | null | undefined,
   vertical: boolean,
   current: 'ltr' | 'rtl' = 'ltr',
 ): 'ltr' | 'rtl' {
   if (writingMode !== 'auto') return writingMode === 'vertical' ? 'rtl' : 'ltr'
-  return spineDir === 'rtl' || vertical || current === 'rtl' ? 'rtl' : 'ltr'
+  return spineDir === 'rtl' || current === 'rtl' || (!spineDir && vertical) ? 'rtl' : 'ltr'
 }
 
 /**

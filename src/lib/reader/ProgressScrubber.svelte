@@ -92,6 +92,7 @@
       scrubbing = false
       previewFraction = fractionFromX(e.clientX)
       pending = true
+      clearTimeout(pendingTimer)
       pendingTimer = window.setTimeout(endPending, 1500) // a seek that moves nothing
       onseek?.(previewFraction)
     } else {

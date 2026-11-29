@@ -370,8 +370,8 @@ progress per relocate (a debounced write is lost to a reload).
 `currentSnippet()`. The ribbon sits on the fore-edge corner (`controller.bookDir`).
 
 **Card placement** (`DictionaryPopup`, `placeNearWord` / `roomNearWord`, gap 16, margin 12):
-horizontal text below the word, above when below has under 220 px and above has more (`chooseSide`, the Translation-collapse threshold); 縦書き beside the column (right, the text already
-read, then left; neither fits, e.g. phone portrait: above/below). The side locks with the first
+horizontal text below the word, above when below has under 220 px and above has more (`chooseSide`, the Translation-collapse threshold, applied only until the side locks); 縦書き beside the column (right, the text already
+read, then left; neither fits, e.g. phone portrait: above/below, as `placeNearWord` picks). The side locks with the first
 result and the height is capped (floored) to that
 side's room, so a growing card scrolls inside and never covers the word or jumps.
 
