@@ -206,11 +206,11 @@ export class ReaderController {
   }
 
   /** rtl spine, horizontal text: foliate orders columns by CSS direction (html + body), so
-   *  flip the section rtl and pin the text back to ltr. */
+   *  flip the section rtl and pin the text back to ltr. A bare SVG page has no body or text. */
   #applyPageProgression(doc: Document, skip: boolean): void {
-    if (this.bookDir !== 'rtl' || skip || doc.documentElement.dir === 'rtl') return
+    if (this.bookDir !== 'rtl' || skip || !doc.body || doc.documentElement.dir === 'rtl') return
     doc.documentElement.dir = 'rtl'
-    doc.body?.setAttribute('dir', 'rtl')
+    doc.body.setAttribute('dir', 'rtl')
     const style = doc.createElement('style')
     style.dataset.tsuzuri = 'ltr-text'
     style.textContent = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,figcaption,td,th{direction:ltr;}'
