@@ -255,19 +255,20 @@
     z-index: 1;
     color: var(--ink-faint);
   }
+  /* Clear of the close button. */
   .entry > :first-child,
   .none,
   .skel,
+  .download,
+  .tr-text.first {
+    padding-inline-end: var(--sp-8);
+  }
   /* Centred in the body's 64px minimum (a one-line "Downloading… N%" + bar sat top-heavy). */
   .download {
     display: grid;
     gap: var(--sp-2);
     align-content: center;
     min-height: calc(64px - 2 * var(--sp-3));
-  }
-  .download,
-  .tr-text.first {
-    padding-inline-end: var(--sp-8);
   }
 
   .skel {
