@@ -125,7 +125,9 @@ const files = {
   'OEBPS/ch3.xhtml': strToU8(ch3),
 }
 
-const zipped = zipSync(files)
+// A fixed mtime on every entry (as scripts/books/build.mjs) so a regeneration is
+// byte-identical: the book's SHA-256 is its library id.
+const zipped = zipSync(files, { mtime: new Date(2026, 0, 1) })
 const outPath = join(outDir, 'tsuki-to-neko.epub')
 writeFileSync(outPath, zipped)
 console.log('wrote', outPath, `(${zipped.length} bytes)`)
