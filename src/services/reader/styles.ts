@@ -44,6 +44,10 @@ export function reducedMotion(): boolean {
   return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
 
+/** Dark: dim pictures (incl. <svg><image> covers); gaiji glyph images are black-on-clear
+ *  ink, so invert them to light ink instead (dimming would leave them invisible). */
+const DARK_IMAGES = 'img, svg image { filter: brightness(.7); } img[class*="gaiji"] { filter: invert(.88); }'
+
 /** The content stylesheet for settings `s` on theme `t`. */
 export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
   const family = s.fontFamily === 'sans' ? t.fontJpSans : t.fontSerif
@@ -60,6 +64,8 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
   // colour and spacing only — a border-inline-start would be a stray dash atop each
   // column in 縦書き. Logical properties only, so it reads right in either writing mode.
   const latin = s.fontFamily === 'sans' ? t.fontUi : t.fontLatinSerif
+  // Softer than the Japanese, but ≥4.5:1: sepia's low-contrast ink needs a stronger mix.
+  const enInk = theme === 'sepia' ? 80 : 70
   const english = `
     .${EN_CLASS} { display: none; }${s.showEnglish ? `
     .${EN_CLASS} {
@@ -71,7 +77,7 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
       font-weight: normal;
       line-height: 1.5;
       letter-spacing: normal;
-      color: color-mix(in srgb, ${t.ink} 70%, ${t.paper});
+      color: color-mix(in srgb, ${t.ink} ${enInk}%, ${t.paper});
       text-indent: 0;
       text-align: start;
       text-orientation: mixed;
@@ -119,7 +125,7 @@ export function appearanceCSS(s: ReaderSettings, t: ThemeTokens): string {
        would overflow onto a blank page; the image itself is centred by the later rule. */
     html[data-tsz-imageonly] :is(body, body *) { margin: 0 !important; }
     html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto !important; }
-    ${theme === 'sepia' ? 'img, svg image { mix-blend-mode: multiply; }' : theme === 'dark' ? 'img { filter: brightness(.7); }' : ''}
+    ${theme === 'sepia' ? 'img, svg image { mix-blend-mode: multiply; }' : theme === 'dark' ? DARK_IMAGES : ''}
     pre { white-space: pre-wrap !important; }
   `
 }

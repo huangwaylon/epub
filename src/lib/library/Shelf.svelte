@@ -142,14 +142,16 @@
                 {#if p !== null && p > 0}<div style="width:{p}%"></div>{/if}
               </div>
               <div class="meta">
-                <div class="title" lang="ja">{book.title}</div>
+                <div class="title" id="bt-{book.id}" lang="ja">{book.title}</div>
                 <div class="sub-line">
                   {#if book.author}<span class="author" lang="ja">{book.author}</span>{/if}
                   <span class="pct" class:new={p === null}>{p === null ? 'New' : p >= 100 ? 'Finished' : `${p}%`}</span>
                 </div>
               </div>
             </button>
-            <button class="icon-btn more" onclick={() => (menuFor = book)} aria-label="Options for {book.title}">
+            <!-- labelledby, not an English aria-label: the title keeps its lang="ja". -->
+            <button class="icon-btn more" onclick={() => (menuFor = book)} aria-labelledby="bo-{book.id} bt-{book.id}">
+              <span id="bo-{book.id}" hidden>Options for</span>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
               </svg>
@@ -179,11 +181,7 @@
             <button
               class="card bundled-card"
               class:busy={st.kind === 'downloading'}
-              aria-label={st.kind === 'downloading'
-                ? `Downloading ${entry.title}, ${pct}%`
-                : st.kind === 'error'
-                  ? `${st.message} Retry download of ${entry.title}, ${fmtSize(entry.size)}`
-                  : `${st.kind === 'update' ? 'Update' : 'Download'} ${entry.title}, ${fmtSize(entry.size)}`}
+              aria-labelledby="cp-{entry.id} ct-{entry.id} cs-{entry.id}"
               aria-busy={st.kind === 'downloading'}
               onclick={() => {
                 if (st.kind !== 'downloading') void downloadBook(entry.id)
@@ -199,8 +197,12 @@
               <div class="meter" aria-hidden="true">
                 {#if st.kind === 'downloading'}<div style="width:{pct}%"></div>{/if}
               </div>
+              <span id="cp-{entry.id}" hidden>
+                {st.kind === 'downloading' ? 'Downloading' : st.kind === 'error' ? `${st.message} Retry download of` : st.kind === 'update' ? 'Update' : 'Download'}
+              </span>
+              <span id="cs-{entry.id}" hidden>{st.kind === 'downloading' ? `${pct}%` : fmtSize(entry.size)}</span>
               <div class="meta">
-                <div class="title" lang="ja">{entry.title}</div>
+                <div class="title" id="ct-{entry.id}" lang="ja">{entry.title}</div>
                 {#if entry.author}<div class="sub-line"><span class="author" lang="ja">{entry.author}</span></div>{/if}
               </div>
               <span class="get" class:err={st.kind === 'error'} aria-hidden="true">

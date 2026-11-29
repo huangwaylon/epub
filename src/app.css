@@ -84,6 +84,10 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  /* Bottom offset for bottom-anchored fixed surfaces: a cold iOS standalone launch lays out
+     a viewport short of the screen (--app-height, viewport.ts), so `bottom: 0` would float
+     above the screen bottom. 0 everywhere else (never positive: no lift over a keyboard). */
+  --fixed-bottom: min(0px, 100dvh - var(--app-height, 100dvh));
 }
 
 /* Palettes */
@@ -97,8 +101,8 @@
   --ink-faint: #746c5e; /* 4.7:1 on paper */
   --line: rgba(33, 29, 23, 0.1);
   --line-strong: rgba(33, 29, 23, 0.16);
-  --accent: #ad4f29; /* 4.8:1 on paper */
-  --accent-soft: rgba(173, 79, 41, 0.12);
+  --accent: #a84c27; /* 5.1:1 on paper; 4.7:1 on --accent-soft over paper-raised (chips) */
+  --accent-soft: rgba(168, 76, 39, 0.12);
   --on-accent: #ffffff;
   --control-track: rgba(33, 29, 23, 0.06);
   --control-active: #ffffff;
@@ -119,8 +123,8 @@
   --ink-faint: #78664a; /* 4.7:1 on paper */
   --line: rgba(74, 58, 41, 0.12);
   --line-strong: rgba(74, 58, 41, 0.2);
-  --accent: #a8521f;
-  --accent-soft: rgba(168, 82, 31, 0.14);
+  --accent: #9c4a1c; /* 5.2:1 on paper; 4.6:1 on --accent-soft over paper-raised (chips) */
+  --accent-soft: rgba(156, 74, 28, 0.14);
   --on-accent: #ffffff;
   --control-track: rgba(74, 58, 41, 0.08);
   --control-active: #fffaf0;
@@ -177,6 +181,17 @@ body {
 
 #app {
   height: var(--doc-height, 100dvh);
+}
+
+/* Read by assistive tech only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* No selection / iOS long-press callout on chrome: it competes with taps and swipes. */
@@ -415,7 +430,7 @@ textarea {
     transition-duration: 0.001ms !important;
   }
   /* Loaders become static states, not frozen mid-spin. */
-  .spinner,
+  .spinner:not(.delayed),
   .progress-indeterminate::after,
   .skeleton {
     animation: none !important;
@@ -424,5 +439,9 @@ textarea {
   .progress-indeterminate::after {
     width: 100%;
     opacity: 0.5 !important;
+  }
+  /* Still only for a slow wait: appears (no fade) after 0.4 s, then stays static. */
+  .spinner.delayed {
+    animation: t-fade-in 0.001ms linear 0.4s forwards !important;
   }
 }

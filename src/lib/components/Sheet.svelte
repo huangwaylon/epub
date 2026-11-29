@@ -124,7 +124,7 @@
 <style>
   .scrim {
     position: fixed;
-    inset: 0;
+    inset: 0 0 var(--fixed-bottom) 0;
     background: var(--scrim);
     z-index: var(--z-scrim);
   }
@@ -133,7 +133,7 @@
   }
   .sheet {
     position: fixed;
-    inset: auto 0 0 0;
+    inset: auto 0 var(--fixed-bottom) 0;
     z-index: var(--z-sheet);
     max-height: var(--max);
     display: flex;
@@ -160,6 +160,9 @@
     background: var(--line-strong);
   }
   header {
+    -webkit-user-select: none; /* no iOS long-press selection on chrome */
+    user-select: none;
+    -webkit-touch-callout: none;
     display: flex;
     align-items: center;
     justify-content: space-between;

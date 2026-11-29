@@ -219,6 +219,12 @@ side ±2px (excludes Split View, Slide Over, Stage Manager). iOS doesn't swap
   standalone.
 - `--app-height` → `viewportSize().h` (visual viewport, lifted to the screen height) → the
   fixed `.reader`, `LoadingScreen`, the reader-chunk error screen and `Sheet` max-heights.
+- `--fixed-bottom` (`app.css`) = `min(0px, 100dvh - var(--app-height))`: the bottom offset of
+  bottom-anchored fixed surfaces (`Sheet` and its scrim, `Toast`). `bottom: 0` anchors to the
+  short layout viewport, ~59px above the screen bottom on a cold launch; the offset pushes them
+  down to it. 0 everywhere else, and never positive (no lift over the keyboard or from the
+  2px rounding gate). Chrome-verified only as a no-op; on-device: cold-launch a phone, open a
+  sheet and an Undo toast — both sit at the screen bottom.
 
 Both depend only on screen size and window width, so they can't feed back into layout. They are
 re-published on `visualViewport`/window `resize` and `orientationchange`; writes are
