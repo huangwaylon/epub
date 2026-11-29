@@ -323,6 +323,27 @@ describe('extractTextAt', () => {
     expect(res!.positions[0].offset).toBe(1)
   })
 
+  it('slides a tap on an opening bracket into a word that starts the next text node', () => {
+    // 「<ruby>私<rt>わたし</rt></ruby>」 tapped on 「 → 私.
+    const p = el('P')
+    const ruby = el('RUBY', p)
+    const open = textNode('「', p, 0)
+    const base = textNode('私', ruby, 16)
+    const reading = textNode('わたし', el('RT', ruby), 16)
+    const close = textNode('」', p, 32)
+    const doc = makeDoc([open, base, reading, close], () => ({ node: open, offset: 0 }))
+    const res = extractTextAt(doc, ...center(open, 0))
+    expect(res!.text).toBe('私')
+    expect(res!.tapOffset).toBe(0)
+    expect(res!.positions[0].node).toBe(base)
+  })
+
+  it('does not slide an opening bracket across a paragraph break', () => {
+    const open = textNode('「', el('P'), 0)
+    const word = textNode('猫', el('P'), 16)
+    expect(extractTextAt(makeDoc([open, word], () => ({ node: open, offset: 0 })), ...center(open, 0))).toBeNull()
+  })
+
   it('still ignores a closing bracket and a lone opening one', () => {
     const p = el('P')
     const a = textNode('猫」「', p, 0)

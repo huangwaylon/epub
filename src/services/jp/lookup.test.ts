@@ -601,6 +601,22 @@ describe('toEntry — matched form, reading and senses', () => {
   })
 })
 
+describe('part-of-speech labels', () => {
+  it.each([
+    ['adv-to', 'と-adverb'],
+    ['num', 'numeric'],
+    ['n-suf', 'noun suffix'],
+    ['n-pref', 'noun prefix'],
+    ['n-pr', 'proper noun'],
+    ['unc', 'unclassified'],
+    ['adj-t', 'たる-adjective'],
+    ['adj-f', 'prenominal'],
+  ])('%s → %s', async (code, label) => {
+    setDict({ 猫: [word({ k: '猫', r: 'ねこ', pos: [code], glosses: ['x'] })] })
+    expect((await lookup('猫'))!.entries[0].senses[0].pos).toEqual([label])
+  })
+})
+
 // --- Readiness is captured when the path is chosen --------------------------------
 
 describe('resolveLookup — ready flag', () => {
@@ -667,11 +683,12 @@ describe('warmup', () => {
 
 // --- Golden: real kuromoji boundaries + real JMdict records ------------------------
 //
-// lookup.golden.json holds the raw `getWords(term, { matchType: 'exact', limit: 8 })`
+// lookup.golden.json holds the raw `getWords(term, { matchType: 'exact' })`
 // records (trimmed to the fields lookup.ts reads) for every term these cases query, dumped
-// from the real JMdict in the browser. Token spans come from stock kuromoji over the
-// package IPADIC — the same boundaries as the app's lean path (segment.golden.test.ts).
-// To add a case: log the terms getWords receives for it, dump them, merge into the JSON.
+// from the real JMdict in the browser; a term JMdict lacks is an explicit []. Token spans
+// come from stock kuromoji over the package IPADIC — the same boundaries as the app's lean
+// path (segment.golden.test.ts). A term absent from the JSON fails the case and is listed:
+// dump those, merge them into the JSON, and repeat until the case queries nothing new.
 
 describe('golden — real tokenization and dictionary data', () => {
   let tok: any
@@ -686,10 +703,23 @@ describe('golden — real tokenization and dictionary data', () => {
     )
   }, 60_000)
 
+  // lookup.ts folds a failed read to [], so a missing term is also recorded and fails the case.
+  let missing: string[] = []
   beforeEach(() => {
     segmenterReadyValue = true
     tokenSpanImpl = (text, tapOffset) => real.spanAt(real.tokenSpans(tok, text), tapOffset)
-    getWords.mockImplementation(async (term: string) => structuredClone((golden as Record<string, any[]>)[term] ?? []))
+    missing = []
+    getWords.mockImplementation(async (term: string, opts: any) => {
+      const records = (golden as Record<string, any[]>)[term]
+      if (!records) {
+        missing.push(term)
+        throw new Error(`missing golden term: ${term}`)
+      }
+      return structuredClone(records.slice(0, opts?.limit))
+    })
+  })
+  afterEach(() => {
+    expect(missing, 'terms absent from lookup.golden.json').toEqual([])
   })
 
   /** `[matched surface, headwords in order, reasons of entries[0]]`. */
@@ -848,10 +878,11 @@ describe('golden — real tokenization and dictionary data', () => {
     expect(r.readings[0]).toBe(reading)
   })
 
-  it('compound lookback: 私|たち, 何|度, 保護|者 end at the tapped token', async () => {
+  it('compound lookback: 私|たち, 何|度|も, 保護|者 cover the tapped token', async () => {
     expect((await look('私たちは', 1)).span).toBe('私たち')
     expect((await look('私たちは', 2)).span).toBe('私たち')
-    expect((await look('何度も', 1)).span).toBe('何度')
+    // A lookback probe runs to the same later boundaries as a tap on its first glyph (何度も @何).
+    expect((await look('何度も', 1)).span).toBe('何度も')
     expect((await look('保護者さん', 2)).span).toBe('保護者')
   })
 
@@ -901,5 +932,53 @@ describe('golden — real tokenization and dictionary data', () => {
     expect([neko.grammar, neko.pitch]).toEqual([false, 1])
     expect((await top('目の前に', 0)).phrase).toBe(true) // exp + n only
     expect((await top('眉をひそめる', 0)).phrase).toBeUndefined()
+  })
+
+  // 書く is ninth of jpdict's かく records (掻く, 欠く and 書く all carry only i1, so jpdict's
+  // order stands); a getWords limit of 8 dropped it before the word-type filter.
+  it('a kana conjugation reaches every matching verb (かいた → 書く, 描く)', async () => {
+    const r = await look('かいた', 0)
+    expect([r.span, r.reasons]).toEqual(['かいた', ['past']])
+    expect(r.heads).toEqual(expect.arrayContaining(['書く', '描く']))
+  })
+
+  it('furigana on 来 reads as the conjugated 来る (き/こ), not an exact homograph', async () => {
+    const kita = await look('来た', 0, [{ start: 0, end: 1, rt: 'き' }])
+    expect([kita.heads[0], kita.readings[0], kita.reasons]).toEqual(['来る', 'くる', ['past']])
+    expect((await look('来て', 0, [{ start: 0, end: 1, rt: 'き' }])).heads[0]).toBe('来る')
+    expect((await look('来ない', 0, [{ start: 0, end: 1, rt: 'こ' }])).heads[0]).toBe('来る')
+  })
+
+  it('a topic-marked 今日/今晩 is the noun, not the greeting', async () => {
+    expect((await look('今日は晴れだ', 0)).span).toBe('今日')
+    expect((await look('今日は晴れだ', 1)).span).toBe('今日')
+    expect((await look('今晩は雨が降る', 0)).span).toBe('今晩')
+    expect((await look('今日は晴れだ', 0, [{ start: 0, end: 2, rt: 'きょう' }])).span).toBe('今日')
+    expect((await look('こんにちは', 0)).heads[0]).toBe('こんにちは')
+  })
+
+  it('an exact entry for the whole window beats a deinflection that overruns the token', async () => {
+    expect((await look('手に入れる', 0)).heads[0]).toBe('手に入れる')
+    expect((await look('間に合わせる', 0)).heads[0]).toBe('間に合わせる')
+    // JMdict has no 耳に入れる record (getWords returns []), so the potential of 耳に入る is the
+    // only full-span match; not a ranking or filter loss.
+    expect((await look('耳に入れる', 0)).heads[0]).toBe('耳に入る')
+    expect((await look('手に入れた', 0)).heads[0]).toBe('手に入れる')
+  })
+
+  it('compound lookback takes the longest compound covering the tap (二十歳)', async () => {
+    expect((await look('二十歳', 0)).span).toBe('二十歳')
+    expect((await look('二十歳', 1)).span).toBe('二十歳')
+    expect((await look('二十歳', 2)).span).toBe('二十歳')
+  })
+
+  it('a kana expression with an adjective sense is vocabulary; grammar phrases stay grammar', async () => {
+    const top = async (text: string) => {
+      const r = await look(text, 0)
+      expect([r.span, r.heads[0]]).toEqual([text, text])
+      return r.entries[0]
+    }
+    for (const t of ['しょうがない', 'たまらない', 'どうしようもない']) expect((await top(t)).grammar, t).toBe(false)
+    for (const t of ['かもしれない', 'ようになる']) expect((await top(t)).grammar, t).toBe(true)
   })
 })
