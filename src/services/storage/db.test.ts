@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import { vi } from 'vitest'
-import type { Annotation, BookMeta, ReadingProgress } from '../types'
+import type { Annotation, BookMeta } from '../types'
 
 /**
  * db.ts memoises a single connection in a module-scoped `dbPromise`, so we reset
@@ -104,30 +104,23 @@ describe('storage/db annotations byBook index', () => {
   })
 })
 
-describe('storage/db deleteBookCascade', () => {
-  it('removes the book, its progress, and all its annotations together', async () => {
+describe('storage/db purgeBookRows', () => {
+  it('removes a book, its progress and annotations together', async () => {
     await mod.putBookMeta(makeBook('b1'))
     await mod.putBookMeta(makeBook('b2'))
-
-    const progress: ReadingProgress = { bookId: 'b1', cfi: 'cfi', fraction: 0.5, updatedAt: 1 }
-    await mod.putProgress(progress)
+    await mod.putProgress({ bookId: 'b1', cfi: 'cfi', fraction: 0.5, updatedAt: 1 })
     await mod.putProgress({ bookId: 'b2', cfi: 'cfi2', fraction: 0.1, updatedAt: 1 })
-
     await mod.putAnnotation(makeAnnotation('a1', 'b1'))
     await mod.putAnnotation(makeAnnotation('a2', 'b1'))
     await mod.putAnnotation(makeAnnotation('a3', 'b2'))
 
-    await mod.deleteBookCascade('b1')
+    await mod.purgeBookRows('b1')
 
-    // b1 and everything attached to it is gone.
     expect(await mod.getBookMeta('b1')).toBeUndefined()
-    const handle = await mod.db()
-    expect(await handle.get('progress', 'b1')).toBeUndefined()
+    expect(await mod.getProgress('b1')).toBeUndefined()
     expect(await mod.getAnnotations('b1')).toEqual([])
-
-    // b2 is untouched.
     expect(await mod.getBookMeta('b2')).toBeDefined()
-    expect(await handle.get('progress', 'b2')).toBeDefined()
+    expect(await mod.getProgress('b2')).toBeDefined()
     expect((await mod.getAnnotations('b2')).map((a) => a.id)).toEqual(['a3'])
   })
 })

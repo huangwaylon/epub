@@ -34,10 +34,11 @@ async function fresh() {
 }
 
 beforeEach(() => vi.unstubAllGlobals())
+const settle = () => new Promise((r) => setTimeout(r, 20))
 
 describe('catalog store', () => {
   it('derives available → downloaded → available across download and delete', async () => {
-    const { store, lib } = await fresh()
+    const { store, lib, toast } = await fresh()
     await store.loadCatalog(fakeFetch())
     await lib.refreshLibrary()
     const [a] = store.catalog.entries
@@ -49,7 +50,9 @@ describe('catalog store', () => {
     expect(store.entryStatus(a).kind).toBe('downloaded')
     expect(store.availableEntries().map((e) => e.slug)).toEqual(['b'])
 
-    await lib.deleteBook(a.id)
+    lib.trashBook(a.id)
+    toast.dismissToast() // the Undo window expires
+    await settle()
     expect(store.entryStatus(a).kind).toBe('available')
     // Nothing re-imports it behind the user's back.
     await store.loadCatalog(fakeFetch())
@@ -123,7 +126,7 @@ describe('catalog store', () => {
     const { importEpub } = await import('../services/library')
     const db = await import('../services/storage/db')
     const oldBytes = new Uint8Array([1, 2, 3, 4])
-    const old = await importEpub(new File([oldBytes], 'a.epub'), {
+    const { book: old } = await importEpub(new File([oldBytes], 'a.epub'), {
       meta: { title: 'A', author: '', language: 'ja', dir: 'rtl' },
     })
     await db.putProgress({ bookId: old.id, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.3, updatedAt: 1 })
@@ -136,5 +139,34 @@ describe('catalog store', () => {
     expect(lib.library.books.map((x) => x.id)).toEqual([a.id])
     expect((await db.getProgress(a.id))?.cfi).toBe('epubcfi(/6/4!/4/2)')
     expect(await db.getBookMeta(old.id)).toBeUndefined()
+  })
+
+  it('a book in its Undo window is not offered; downloading it cancels the delete', async () => {
+    const { store, lib, toast } = await fresh()
+    await store.loadCatalog(fakeFetch())
+    await lib.refreshLibrary()
+    const [a] = store.catalog.entries
+    await store.downloadBook(a.id, { fetchImpl: fakeFetch() })
+    lib.trashBook(a.id)
+    expect(lib.library.books).toEqual([])
+    expect(store.entryStatus(a).kind).toBe('downloaded')
+    expect(store.availableEntries().map((e) => e.slug)).toEqual(['b'])
+    expect(await store.downloadBook(a.id)).toBe(true)
+    toast.dismissToast()
+    await settle()
+    expect(lib.library.books.map((x) => x.id)).toEqual([a.id])
+  })
+
+  it('an older build in its Undo window is never offered as an Update', async () => {
+    const { store, lib } = await fresh()
+    const { importEpub } = await import('../services/library')
+    const meta = { title: 'A', author: '', language: 'ja', dir: 'rtl' as const }
+    const { book: old } = await importEpub(new File([new Uint8Array([1, 2])], 'a.epub'), { meta })
+    await store.loadCatalog(fakeFetch())
+    await lib.refreshLibrary()
+    const [a] = store.catalog.entries
+    expect(store.entryStatus(a).kind).toBe('update')
+    lib.trashBook(old.id)
+    expect(store.entryStatus(a).kind).toBe('available')
   })
 })

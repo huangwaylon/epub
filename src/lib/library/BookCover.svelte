@@ -25,7 +25,7 @@
 </script>
 
 {#if url}
-  <img class="cover" src={url} alt={book.title} loading="lazy" decoding="async" />
+  <img class="cover" src={url} alt="" loading="lazy" decoding="async" />
 {:else}
   <div class="cover placeholder" style="--h:{hue}">
     <div class="spine"></div>
@@ -68,7 +68,7 @@
     font-family: var(--font-serif);
     font-weight: 600;
     font-size: var(--fs-body);
-    line-height: 1.35;
+    line-height: var(--lh-tight);
     display: -webkit-box;
     -webkit-line-clamp: 5;
     line-clamp: 5;

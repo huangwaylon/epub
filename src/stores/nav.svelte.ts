@@ -1,5 +1,6 @@
 /** Minimal in-memory router. The app has two screens: the shelf and the reader. */
 import type { Component } from 'svelte'
+import { lazy } from '../lib/util/lazy'
 
 export type Route = { name: 'shelf' } | { name: 'reader'; bookId: string }
 
@@ -48,18 +49,10 @@ export async function validateRestoredRoute(exists: (bookId: string) => Promise<
   if (!ok && nav.route === r) openShelf()
 }
 
-let readerChunk: Promise<Component<{ bookId: string }>> | undefined
-
-/** Load the lazy reader chunk once; a failed load (offline, stale post-deploy chunk)
- *  is not memoised, so the next call retries. */
-export function loadReader(): Promise<Component<{ bookId: string }>> {
-  return (readerChunk ??= import('../lib/reader/Reader.svelte')
-    .then((m) => m.default)
-    .catch((err) => {
-      readerChunk = undefined
-      throw err
-    }))
-}
+/** The lazy reader chunk, loaded once; a failed load is retried on the next call. */
+export const loadReader: () => Promise<Component<{ bookId: string }>> = lazy(() =>
+  import('../lib/reader/Reader.svelte').then((m) => m.default),
+)
 
 /** Fire-and-forget warm-up of the reader chunk. */
 export function warmReader(): void {

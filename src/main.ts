@@ -9,51 +9,39 @@ import { getBookMeta } from './services/storage/db'
 import { requestPersistence } from './services/storage/persist'
 import { initViewport } from './services/viewport'
 
-// Not awaited: IDB can take a beat on a cold iOS launch; the localStorage mirror covers first paint.
 void initSettings()
 initViewport()
 void validateRestoredRoute(async (id) => !!(await getBookMeta(id)))
 void requestPersistence()
 
-const SW_UPDATE_CHECK_MS = 60 * 60 * 1000
-
 const updateSW = registerSW({
   onNeedRefresh() {
     pwa.needRefresh = true
-    pwa.update = () => {
-      rememberRouteForReload()
-      return updateSW(true)
-    }
+    pwa.update = () => (rememberRouteForReload(), updateSW(true))
   },
-  onOfflineReady() {
-    pwa.offlineReady = true
-  },
-  // An installed iOS PWA is resumed, rarely navigated, so the browser's own update check
-  // almost never runs. Check on return to the foreground instead, at most hourly.
+  onOfflineReady: () => void (pwa.offlineReady = true),
+  // A resumed iOS PWA rarely navigates, so check for updates on foreground, at most hourly.
   onRegisteredSW(_url, registration) {
-    if (!registration) return
     let lastCheck = Date.now()
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible' || !navigator.onLine) return
-      if (Date.now() - lastCheck < SW_UPDATE_CHECK_MS) return
+      if (!registration || document.hidden || !navigator.onLine || Date.now() - lastCheck < 3_600_000) return
       lastCheck = Date.now()
-      registration.update().catch(() => {})
+      void registration.update().catch(() => {})
     })
   },
 })
 
+// A dev SW left by an earlier `PWA_DEV=1 vite dev` would keep serving stale HTML.
+if (import.meta.env.DEV && !__PWA_DEV__)
+  void navigator.serviceWorker?.getRegistrations().then((rs) => rs.forEach((r) => void r.unregister()))
+
 // cleanupOutdatedCaches only prunes precaches, so drop the superseded runtime dict cache here.
 if ('caches' in window) void caches.delete('kuromoji-ipadic').catch(() => {})
 
-// Re-fill the offline IPADIC cache if the dictionary is installed (cheap when already cached).
-// Idle-deferred and dynamic so jpdict-idb stays off the shelf's critical path.
+// Re-fill the offline IPADIC cache if the dictionary is installed (deferred, off the shelf's path).
 setTimeout(() => {
   if (!navigator.onLine || !('caches' in window)) return
-  void import('./services/jp/dictdb')
-    .then(async (m) => {
-      if (await m.isDictReady()) await m.cacheIpadic()
-    })
-    .catch(() => {})
+  import('./services/jp/dictdb').then(async (m) => (await m.isDictReady()) && m.cacheIpadic()).catch(() => {})
 }, 4000)
 
 export default mount(App, { target: document.getElementById('app')! })
