@@ -86,7 +86,7 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     pathImpl = () => pathOf('食べる', 'が', '好き')
     const { ensureSegmenter, tokenSpanAt } = await loadModule()
     await ensureSegmenter()
-    expect(tokenSpanAt('食べるが好き', 1)).toEqual({ start: 0, end: 3 })
+    expect(tokenSpanAt('食べるが好き', 1)).toMatchObject({ start: 0, end: 3 })
   })
 
   it('resolves boundary taps: first char, last char, and the next token start', async () => {
@@ -94,11 +94,20 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     const { ensureSegmenter, tokenSpanAt } = await loadModule()
     await ensureSegmenter()
     const text = '食べるが好き'
-    expect(tokenSpanAt(text, 0)).toEqual({ start: 0, end: 3 })
-    expect(tokenSpanAt(text, 2)).toEqual({ start: 0, end: 3 })
-    expect(tokenSpanAt(text, 3)).toEqual({ start: 3, end: 4 })
-    expect(tokenSpanAt(text, 4)).toEqual({ start: 4, end: 6 })
-    expect(tokenSpanAt(text, 5)).toEqual({ start: 4, end: 6 })
+    expect(tokenSpanAt(text, 0)).toMatchObject({ start: 0, end: 3 })
+    expect(tokenSpanAt(text, 2)).toMatchObject({ start: 0, end: 3 })
+    expect(tokenSpanAt(text, 3)).toMatchObject({ start: 3, end: 4 })
+    expect(tokenSpanAt(text, 4)).toMatchObject({ start: 4, end: 6 })
+    expect(tokenSpanAt(text, 5)).toMatchObject({ start: 4, end: 6 })
+  })
+
+  it('lists the ends of the following tokens, rebased to the tapped token start', async () => {
+    pathImpl = () => pathOf('食べる', 'が', '好き')
+    const { ensureSegmenter, tokenSpanAt } = await loadModule()
+    await ensureSegmenter()
+    expect([...tokenSpanAt('食べるが好き', 0)!.ends]).toEqual([4, 6])
+    expect([...tokenSpanAt('食べるが好き', 3)!.ends]).toEqual([3])
+    expect([...tokenSpanAt('食べるが好き', 5)!.ends]).toEqual([])
   })
 
   it('offsets later sentences by their real position (split after 、/。)', async () => {
@@ -106,7 +115,7 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     pathImpl = (s) => (s === '猫が、' ? pathOf('猫', 'が', '、') : pathOf('好き'))
     const { ensureSegmenter, tokenSpanAt } = await loadModule()
     await ensureSegmenter()
-    expect(tokenSpanAt('猫が、好き', 4)).toEqual({ start: 3, end: 5 })
+    expect(tokenSpanAt('猫が、好き', 4)).toMatchObject({ start: 3, end: 5 })
   })
 
   it('returns null when the tap offset is outside every token', async () => {

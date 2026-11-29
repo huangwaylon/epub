@@ -1,16 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 /**
- * dictdb.ts against a fake jpdict-idb (the real one needs IndexedDB) and a plain-object
- * `dict` store (the real one is a Svelte rune module). Covers the download contract —
- * one shared download, transient failures as a waiting state rather than a rejection —
- * and `cacheIpadic`'s Cache API writes.
+ * dictdb.ts against a fake jpdict-idb (the real one needs IndexedDB). Covers the download
+ * contract — one shared download, transient failures as a waiting state rather than a
+ * rejection — the published status, and `cacheIpadic`'s Cache API writes.
  */
-
-const store = vi.hoisted(() => ({
-  dict: { state: 'init', updating: false, progress: 0, warming: false, error: undefined as string | undefined },
-}))
-vi.mock('../../stores/dict.svelte', () => store)
 
 const warmupLookup = vi.fn(async () => true)
 vi.mock('./lookupClient', () => ({ warmupLookup: () => warmupLookup(), clearLookupCache: () => {} }))
@@ -42,15 +36,19 @@ function named(name: string, message = name): Error {
   return e
 }
 
+let mod: typeof import('./dictdb')
 async function fresh() {
   vi.resetModules()
-  return import('./dictdb')
+  mod = await import('./dictdb')
+  return mod
 }
+/** The freshly imported module's published status. */
+const store = { get dict() { return mod.getDictStatus() } }
+const phase = () => mod.phaseOf(mod.getDictStatus())
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
-  Object.assign(store.dict, { state: 'init', updating: false, progress: 0, warming: false, error: undefined })
   fakeDb.words.state = 'empty'
   fakeDb.words.updateState = { type: 'idle' }
   updateCalls.length = 0
@@ -74,36 +72,36 @@ describe('downloadDictionary', () => {
   })
 
   it('treats OfflineError as a waiting state, then resolves when the retry succeeds', async () => {
-    const { downloadDictionary, dictPhase } = await fresh()
+    const { downloadDictionary } = await fresh()
     let settled = false
     const p = downloadDictionary().finally(() => (settled = true))
     await flush()
     updateCalls[0].onUpdateError({ error: named('OfflineError') })
     await flush()
     expect(settled).toBe(false)
-    expect(dictPhase()).toBe('retrying')
+    expect(phase()).toBe('retrying')
     expect(store.dict.error).toMatch(/offline/i)
 
     // Back online: jpdict-idb re-runs the update itself; progress clears the message.
     fakeDb.words.updateState = { type: 'updating', totalProgress: 0.5 }
     fakeDb.listener!()
-    expect(dictPhase()).toBe('downloading')
+    expect(phase()).toBe('downloading')
     expect(store.dict.error).toBeUndefined()
 
     fakeDb.words.state = 'ok'
     fakeDb.words.updateState = { type: 'idle' }
     updateCalls[0].onUpdateComplete()
     await p
-    expect(dictPhase()).toBe('ready')
+    expect(phase()).toBe('ready')
   })
 
   it('treats a DownloadError with a scheduled retry as waiting; a repeat call forces it', async () => {
-    const { downloadDictionary, dictPhase } = await fresh()
+    const { downloadDictionary } = await fresh()
     const p = downloadDictionary()
     await flush()
     updateCalls[0].onUpdateError({ error: named('DownloadError', 'timeout'), nextRetry: new Date(Date.now() + 5000) })
     fakeDb.listener!() // jpdict-idb reports idle between attempts
-    expect(dictPhase()).toBe('retrying')
+    expect(phase()).toBe('retrying')
     expect(store.dict.updating).toBe(true)
 
     expect(downloadDictionary()).toBe(p)
@@ -113,18 +111,47 @@ describe('downloadDictionary', () => {
   })
 
   it('rejects on a permanent failure and lets a later call start afresh', async () => {
-    const { downloadDictionary, dictPhase } = await fresh()
+    const { downloadDictionary } = await fresh()
     const p = downloadDictionary()
     await flush()
     updateCalls[0].onUpdateError({ error: named('DownloadError', 'Version file invalid') })
     await expect(p).rejects.toThrow('Version file invalid')
     expect(store.dict.error).toBe('Version file invalid')
-    expect(dictPhase()).toBe('missing')
+    expect(phase()).toBe('missing')
 
     const again = downloadDictionary()
     expect(again).not.toBe(p)
     await flush()
     expect(updateCalls.length).toBe(2)
+  })
+})
+
+describe('status publishing', () => {
+  it('onDictStatus delivers the current status now and every change until unsubscribed', async () => {
+    const { onDictStatus, downloadDictionary } = await fresh()
+    const seen: string[] = []
+    const off = onDictStatus((s) => seen.push(`${s.state}:${s.updating}`))
+    expect(seen).toEqual(['init:false'])
+    void downloadDictionary()
+    await flush()
+    expect(seen.at(-1)).toBe('empty:true')
+    off()
+    const n = seen.length
+    fakeDb.words.state = 'ok'
+    updateCalls[0].onUpdateComplete()
+    expect(seen.length).toBe(n)
+    expect(store.dict.state).toBe('ok')
+  })
+
+  it("reports a first download's early 'ok' together with updating (not ready yet)", async () => {
+    const { downloadDictionary } = await fresh()
+    void downloadDictionary()
+    await flush()
+    fakeDb.words.state = 'ok' // jpdict-idb writes the version before the data
+    fakeDb.words.updateState = { type: 'updating', totalProgress: 0.1 }
+    fakeDb.listener!()
+    expect(store.dict).toMatchObject({ state: 'ok', updating: true, progress: 0.1 })
+    expect(phase()).toBe('downloading')
   })
 })
 
@@ -165,21 +192,21 @@ describe('cacheIpadic', () => {
 })
 
 describe('download + prepare flows', () => {
-  it('downloadAndCacheDictionary caches IPADIC without building the trie', async () => {
-    const { downloadAndCacheDictionary } = await fresh()
-    vi.stubGlobal('caches', {
-      open: async () => ({ match: async () => undefined, add: async () => {} }),
-    })
-    const p = downloadAndCacheDictionary()
+  it('downloadAndWarmDictionary caches IPADIC after the download', async () => {
+    const { downloadAndWarmDictionary } = await fresh()
+    const add = vi.fn(async () => {})
+    vi.stubGlobal('caches', { open: async () => ({ match: async () => undefined, add }) })
+    const p = downloadAndWarmDictionary()
     await flush()
+    expect(add).not.toHaveBeenCalled()
     updateCalls[0].onUpdateComplete()
     await p
-    expect(warmupLookup).not.toHaveBeenCalled()
-    expect(store.dict.warming).toBe(false)
+    expect(add).toHaveBeenCalled()
+    expect(warmupLookup).toHaveBeenCalled()
   })
 
   it('downloadAndWarmDictionary also builds kuromoji, keeping `warming` up until it is ready', async () => {
-    const { downloadAndWarmDictionary, dictPhase } = await fresh()
+    const { downloadAndWarmDictionary } = await fresh()
     vi.stubGlobal('caches', undefined)
     let finishWarm!: (v: boolean) => void
     warmupLookup.mockImplementationOnce(() => new Promise<boolean>((r) => (finishWarm = r)))
@@ -188,9 +215,9 @@ describe('download + prepare flows', () => {
     fakeDb.words.state = 'ok'
     updateCalls[0].onUpdateComplete()
     await flush()
-    expect(dictPhase()).toBe('preparing')
+    expect(phase()).toBe('preparing')
     finishWarm(true)
     await p
-    expect(dictPhase()).toBe('ready')
+    expect(phase()).toBe('ready')
   })
 })

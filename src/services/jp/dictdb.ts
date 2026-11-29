@@ -1,17 +1,43 @@
 import { JpdictIdb, updateWithRetry } from '@birchill/jpdict-idb'
-import { dict } from '../../stores/dict.svelte'
 import { clearLookupCache, warmupLookup } from './lookupClient'
 import { IPADIC_CACHE, ipadicUrls } from './ipadic'
 
-/**
- * Owns the shared jpdict-idb instance and the dictionary's offline readiness: JMdict
- * (glosses, IndexedDB) and the IPADIC files kuromoji needs (Cache API, `cacheIpadic`).
- */
+/** The shared jpdict-idb instance and offline readiness: JMdict (IndexedDB) and the IPADIC
+ *  files kuromoji needs (Cache API). The reactive copy of the status is stores/dict.svelte.ts. */
+
+export interface DictStatus {
+  /** 'ok' arrives early in a first download: gate lookups on `dict.ready`. */
+  state: 'init' | 'empty' | 'ok' | 'unavailable'
+  updating: boolean
+  progress: number
+  /** IPADIC being cached and kuromoji built after the JMdict download. */
+  warming: boolean
+  /** A permanent failure, or — while `updating` — the transient retry message. */
+  error?: string
+}
+
+const status: DictStatus = { state: 'init', updating: false, progress: 0, warming: false }
+const listeners = new Set<(s: DictStatus) => void>()
+
+function setStatus(patch: Partial<DictStatus>): void {
+  Object.assign(status, patch)
+  const snapshot = getDictStatus()
+  for (const cb of listeners) cb(snapshot)
+}
+
+export function getDictStatus(): DictStatus {
+  return { ...status }
+}
+
+export function onDictStatus(cb: (s: DictStatus) => void): () => void {
+  listeners.add(cb)
+  cb(getDictStatus())
+  return () => listeners.delete(cb)
+}
 
 let db: JpdictIdb | null = null
 let initPromise: Promise<JpdictIdb> | null = null
 
-/** In-flight JMdict download, shared by every caller. */
 let download: Promise<void> | null = null
 /** jpdict-idb has a retry queued for a transient failure (offline / network). */
 let retrying = false
@@ -19,19 +45,20 @@ let retrying = false
 function syncState(): void {
   if (!db) return
   const words = db.words
-  dict.state = words.state
+  const patch: Partial<DictStatus> = { state: words.state }
   const u = words.updateState
   if (u.type !== 'idle' && retrying) {
     retrying = false
-    dict.error = undefined
+    patch.error = undefined
   }
   if (u.type === 'updating') {
-    dict.updating = true
-    dict.progress = u.totalProgress ?? 0
+    patch.updating = true
+    patch.progress = u.totalProgress ?? 0
   } else {
     // jpdict-idb reports 'idle' between a failed attempt and its scheduled retry.
-    dict.updating = u.type === 'checking' || retrying
+    patch.updating = u.type === 'checking' || retrying
   }
+  setStatus(patch)
 }
 
 export async function getDb(): Promise<JpdictIdb> {
@@ -44,8 +71,7 @@ export async function getDb(): Promise<JpdictIdb> {
       syncState()
       return d
     })().catch((err) => {
-      // Memoise success only: a failed open (iOS storage pressure, a versionchange) must
-      // be retried by the next call, not cached for the session.
+      // Memoise success only: a failed open (iOS storage pressure) is retried next call.
       initPromise = null
       throw err
     })
@@ -55,18 +81,17 @@ export async function getDb(): Promise<JpdictIdb> {
 
 /** True once the words series is downloaded and queryable. Never throws. */
 export async function isDictReady(): Promise<boolean> {
-  // Kept in sync by the change listener; skips the IndexedDB round-trip on the tap path.
-  if (dict.state === 'ok') return true
+  if (status.state === 'ok') return true
   try {
     const d = await getDb()
     return d.words.state === 'ok'
   } catch {
-    // Awaited on the tap path: a throw would leave the popup stuck loading.
+    // Callers treat this as a plain readiness probe.
     return false
   }
 }
 
-/** A failure jpdict-idb retries on its own: offline (waits for `online`) or a scheduled backoff. */
+/** A failure jpdict-idb retries on its own (offline, or a scheduled backoff). */
 function isTransient(error: Error, nextRetry?: Date): boolean {
   return error.name === 'OfflineError' || nextRetry !== undefined
 }
@@ -77,19 +102,14 @@ function retryMessage(error: Error, nextRetry?: Date): string {
   return secs ? `Connection problem — retrying in ${secs}s…` : 'Connection problem — retrying…'
 }
 
-/**
- * Download (or resume / update) JMdict; resolves when complete. All callers share one
- * download, because jpdict-idb ignores an overlapping `updateWithRetry` (keeping the first
- * call's callbacks). Calling again while a retry is queued runs it now. Transient failures
- * stay pending as `dictPhase() === 'retrying'`; only a permanent failure rejects.
- */
+/** Download (or resume / update) JMdict. One shared download: jpdict-idb ignores an overlapping
+ *  `updateWithRetry`. A call during a queued retry runs it now; only permanent failures reject. */
 export function downloadDictionary(lang = 'en'): Promise<void> {
   if (download) {
     if (retrying && db) start(db, lang, true)
     return download
   }
-  dict.error = undefined
-  dict.progress = 0
+  setStatus({ error: undefined, progress: 0 })
   let resolveDl!: () => void
   let rejectDl!: (e: unknown) => void
   const p = new Promise<void>((resolve, reject) => {
@@ -106,7 +126,7 @@ export function downloadDictionary(lang = 'en'): Promise<void> {
   getDb().then(
     (d) => start(d, lang, false, settle),
     (err) => {
-      dict.error = err instanceof Error ? err.message : String(err)
+      setStatus({ error: err instanceof Error ? err.message : String(err) })
       settle(err ?? new Error('Dictionary database unavailable'))
     },
   )
@@ -125,7 +145,7 @@ function start(d: JpdictIdb, lang: string, updateNow: boolean, settle?: (err?: u
       onUpdateComplete: () => {
         // A "no match" cached before the download may have an answer now.
         clearLookupCache()
-        dict.error = undefined
+        status.error = undefined
         retrying = false
         syncState()
         settle()
@@ -133,33 +153,28 @@ function start(d: JpdictIdb, lang: string, updateNow: boolean, settle?: (err?: u
       onUpdateError: ({ error, nextRetry }) => {
         if (error.name === 'AbortError') {
           retrying = false
-          dict.updating = false
+          setStatus({ updating: false })
           settle(error)
           return
         }
         if (isTransient(error, nextRetry)) {
           retrying = true
-          dict.updating = true
-          dict.error = retryMessage(error, nextRetry)
+          setStatus({ updating: true, error: retryMessage(error, nextRetry) })
           return
         }
         retrying = false
-        dict.error = error.message
-        dict.updating = false
+        setStatus({ error: error.message, updating: false })
         settle(error)
       },
     }
   }
   if (!callbacks) return
-  dict.updating = true
+  setStatus({ updating: true })
   updateWithRetry({ ...callbacks, updateNow })
 }
 
-/**
- * Pre-fill the SW's IPADIC runtime cache (compressed bytes only; no worker, no trie) so
- * segmentation works offline. Skips cached files. `false` if any file failed or there is
- * no Cache API (e.g. a non-secure LAN dev origin); a later call fills in the rest.
- */
+/** Pre-fill the SW's IPADIC cache so segmentation works offline; `false` if any file failed
+ *  or there is no Cache API (a non-secure LAN origin). */
 export async function cacheIpadic(): Promise<boolean> {
   if (typeof caches === 'undefined') return false
   try {
@@ -181,49 +196,27 @@ export async function cacheIpadic(): Promise<boolean> {
   }
 }
 
-async function downloadAndPrepare(lang: string, warm: boolean): Promise<void> {
+/** "Download": JMdict, then the IPADIC cache and a kuromoji build, so the next lookup is
+ *  morphological (and segmentation works offline). */
+export async function downloadAndWarmDictionary(lang = 'en'): Promise<void> {
   await downloadDictionary(lang)
-  dict.warming = true
+  setStatus({ warming: true })
   try {
     await cacheIpadic()
-    if (warm) await warmupLookup()
+    await warmupLookup()
   } finally {
-    dict.warming = false
+    setStatus({ warming: false })
   }
 }
 
-/** Shelf "Download": JMdict + IPADIC cache, without building the ~30 MB kuromoji trie. */
-export function downloadAndCacheDictionary(lang = 'en'): Promise<void> {
-  return downloadAndPrepare(lang, false)
-}
+/** One status value for UI copy. 'missing' offers Download; 'retrying' (see `error`) doesn't. */
+export type DictPhase = 'checking' | 'missing' | 'downloading' | 'retrying' | 'preparing' | 'ready' | 'unavailable'
 
-/** Reader "Download": as above, then build kuromoji so the pending lookup is morphological. */
-export function downloadAndWarmDictionary(lang = 'en'): Promise<void> {
-  return downloadAndPrepare(lang, true)
-}
 
-/** One status value for UI copy. */
-export type DictPhase =
-  /** Store not initialised yet (`getDb()` pending). */
-  | 'checking'
-  /** Not installed (or a previous download failed — see `dict.error`). Offer Download. */
-  | 'missing'
-  /** JMdict downloading; `dict.progress` is 0..1. */
-  | 'downloading'
-  /** Waiting to retry a transient failure; `dict.error` says why. Don't offer Download. */
-  | 'retrying'
-  /** JMdict is in; the IPADIC files are being cached / kuromoji built ("Preparing…"). */
-  | 'preparing'
-  /** Usable. */
-  | 'ready'
-  /** IndexedDB couldn't be opened at all. */
-  | 'unavailable'
-
-/** Derived from the `dict` store, so it is reactive in a template / `$derived`. */
-export function dictPhase(): DictPhase {
-  if (dict.updating) return dict.error ? 'retrying' : 'downloading'
-  if (dict.warming) return 'preparing'
-  switch (dict.state) {
+export function phaseOf(s: DictStatus): DictPhase {
+  if (s.updating) return s.error ? 'retrying' : 'downloading'
+  if (s.warming) return 'preparing'
+  switch (s.state) {
     case 'ok':
       return 'ready'
     case 'init':
@@ -234,3 +227,6 @@ export function dictPhase(): DictPhase {
       return 'missing'
   }
 }
+// TODO(P4/P5): temporary aliases (dictPhase not reactive); remove once consumers use DictProgress.
+export const downloadAndCacheDictionary = (lang = 'en'): Promise<unknown> => downloadDictionary(lang).then(cacheIpadic)
+export const dictPhase = (): DictPhase => phaseOf(getDictStatus())

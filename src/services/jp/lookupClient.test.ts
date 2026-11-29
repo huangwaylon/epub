@@ -13,6 +13,9 @@ import type { LookupResult } from './lookupTypes'
 
 type Posted = { type: string; id: number; text?: string; tapOffset?: number }
 
+const dictStatus = { updating: false }
+vi.mock('./dictdb', () => ({ getDictStatus: () => ({ ...dictStatus }) }))
+
 class FakeWorker {
   static instances: FakeWorker[] = []
   static constructFails = false
@@ -36,8 +39,8 @@ class FakeWorker {
   }
 
   /** Deliver a worker → main-thread reply for the request with this id. */
-  reply(id: number, result: unknown, ready?: boolean): void {
-    this.onmessage?.({ data: { id, result, ready } })
+  reply(id: number, result: unknown, ready?: boolean, error?: string): void {
+    this.onmessage?.({ data: { id, result, ready, error } })
   }
 
   /** The id of the last request of the given type. */
@@ -49,12 +52,18 @@ class FakeWorker {
 }
 
 function entry(headword: string): LookupResult {
-  return { matchStart: 0, matchLength: headword.length, reasons: [], entries: [{ headword, reading: '', kanaOnly: false, senses: [] }] }
+  return { matchStart: 0, matchLength: headword.length, entries: [{ headword, reading: '', kanaOnly: false, grammar: false, senses: [] }] }
 }
 
-async function freshClient(): Promise<typeof import('./lookupClient')> {
+async function freshClient() {
   vi.resetModules()
-  return import('./lookupClient')
+  const client = await import('./lookupClient')
+  /** The hit's result, else null (miss or unavailable). */
+  const lookupAt = async (text: string, tapOffset: number) => {
+    const out = await client.lookupOutcome(text, tapOffset)
+    return out.kind === 'hit' ? out.result : null
+  }
+  return { ...client, lookupAt }
 }
 
 /** The single worker the module under test just constructed. */
@@ -66,6 +75,7 @@ function only(): FakeWorker {
 beforeEach(() => {
   FakeWorker.instances = []
   FakeWorker.constructFails = false
+  dictStatus.updating = false
   vi.stubGlobal('Worker', FakeWorker)
 })
 
@@ -73,7 +83,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('lookupAt', () => {
+describe('lookupOutcome results', () => {
   it('posts the request to a lazily-created worker and resolves its reply', async () => {
     const { lookupAt } = await freshClient()
     const p = lookupAt('猫', 0)
@@ -224,5 +234,85 @@ describe('lookup timeouts', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('lookupOutcome', () => {
+  it('hit / miss from a worker answer', async () => {
+    const { lookupOutcome } = await freshClient()
+    const hit = lookupOutcome('猫', 0)
+    const w = only()
+    w.reply(w.lastId('lookup'), entry('猫'), true)
+    expect(await hit).toEqual({ kind: 'hit', result: entry('猫') })
+    const miss = lookupOutcome('鬱', 0)
+    w.reply(w.lastId('lookup'), null, true)
+    expect(await miss).toEqual({ kind: 'miss' })
+  })
+
+  it("is 'unavailable' when the worker replies with an error, and that is not cached", async () => {
+    const { lookupOutcome } = await freshClient()
+    const p = lookupOutcome('猫', 0)
+    const w = only()
+    w.reply(w.lastId('lookup'), null, true, 'IndexedDB exploded')
+    expect(await p).toEqual({ kind: 'unavailable' })
+    const again = lookupOutcome('猫', 0)
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2) // asked again
+    w.reply(w.lastId('lookup'), entry('猫'), true)
+    expect((await again).kind).toBe('hit')
+  })
+
+  it("is 'unavailable' on a timeout", async () => {
+    vi.useFakeTimers()
+    try {
+      const { lookupOutcome } = await freshClient()
+      const p = lookupOutcome('猫', 0)
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(await p).toEqual({ kind: 'unavailable' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("is 'unavailable' with no worker (constructor throws)", async () => {
+    FakeWorker.constructFails = true
+    const { lookupOutcome } = await freshClient()
+    expect(await lookupOutcome('猫', 0)).toEqual({ kind: 'unavailable' })
+  })
+
+  it('a worker whose script fails to load (async onerror) is rebuilt on the next call', async () => {
+    const { lookupOutcome } = await freshClient()
+    const p = lookupOutcome('猫', 0)
+    FakeWorker.instances.at(-1)!.onerror?.()
+    expect(await p).toEqual({ kind: 'unavailable' })
+    void lookupOutcome('猫', 0)
+    expect(FakeWorker.instances.length).toBe(2)
+  })
+
+  it('sends the ruby and keys the cache on it', async () => {
+    const { lookupOutcome } = await freshClient()
+    const ruby = [{ start: 0, end: 1, rt: 'そら' }]
+    const p = lookupOutcome('空', 0, ruby)
+    const w = only()
+    expect(w.posted[0]).toMatchObject({ type: 'lookup', ruby })
+    w.reply(w.lastId('lookup'), entry('空'), true)
+    await p
+    void lookupOutcome('空', 0)
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
+  })
+
+  it('caches nothing while the dictionary is downloading', async () => {
+    dictStatus.updating = true
+    const { lookupOutcome } = await freshClient()
+    const p = lookupOutcome('猫', 0)
+    const w = only()
+    w.reply(w.lastId('lookup'), null, true)
+    expect(await p).toEqual({ kind: 'miss' })
+    dictStatus.updating = false
+    const again = lookupOutcome('猫', 0)
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
+    w.reply(w.lastId('lookup'), entry('猫'), true)
+    expect((await again).kind).toBe('hit')
+    expect(await lookupOutcome('猫', 0)).toEqual({ kind: 'hit', result: entry('猫') }) // now cached
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
   })
 })
