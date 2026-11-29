@@ -49,7 +49,7 @@ export interface ReaderSettings {
   writingMode: WritingModePref
   /** Tap-to-define also saves the looked-up word to Highlights (off: the card offers "Save word"). */
   highlightLookups: boolean
-  /** Show every unit's English (`.tsuzuri-en`); off, the card still shows it. Was `showTranslations`. */
+  /** Show every unit's English (`.tsuzuri-en`); off, the card still shows it. */
   showEnglish: boolean
   sidewaysHintShown: boolean // the one-time "English runs sideways" hint was shown
 }

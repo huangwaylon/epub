@@ -53,9 +53,9 @@ area you're changing. This is the procedure.
 - **English** (`.tsuzuri-en`, [translation.md](../../../docs/translation.md)) is invisible to
   CFIs (patch 5) and to extraction. It enters the page only via show-all (`applyAppearance`,
   re-anchored by `keepPage`); the card reads one unit's English as text (doc §4a, §11).
-  Detection is the package meta at open (no spine scan).
-- Services stay framework-free: no Svelte imports under `src/services/reader/` (the one
-  existing exception elsewhere is `jp/dictdb.ts` → `stores/dict.svelte`).
+  Detection is the `tsuzuri:translation` meta, in the package at open or a loaded section
+  (no spine scan).
+- Services stay framework-free: no Svelte or store imports under `src/services/`.
 
 ## Common tasks
 | Task | Where |

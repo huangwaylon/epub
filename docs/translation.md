@@ -49,7 +49,7 @@ The Japanese is never wrapped or modified, so CFIs (which skip `.tsuzuri-en`) ar
 same in every build. It also strips Kobo sync markup (`koboSpan`, `kobo.js`), and re-encodes
 JPEGs over 400 KB (mozjpeg q80). A rebuild that changes the bytes changes the book's id (its
 SHA-256); a user holding the old build sees **Update**, which carries progress and annotations over
-([storage-pwa-ios.md §4a](storage-pwa-ios.md#4a-bundled-books--srcservicescatalogts)). The
+([storage-pwa-ios.md §4a](storage-pwa-ios.md#4a-bundled-books--srcservicescatalogts-srcstorescatalogsveltets)). The
 reader shows the English inline (`settings.showEnglish`) or, with that off, as the define
 card's per-unit Translation: [reader-engine.md §4a](reader-engine.md#4a-english-translations).
 

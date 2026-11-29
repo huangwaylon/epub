@@ -50,7 +50,7 @@
     wasOpen = open
   })
 
-  // A real trap: Tab / Shift-Tab wrap inside the sheet (the page behind is not inert).
+  // Tab / Shift-Tab wrap inside the sheet (the page behind is `inert`; this keeps focus off the browser chrome).
   function trapTab(e: KeyboardEvent) {
     if (e.key !== 'Tab' || !sheetEl) return
     const items = [

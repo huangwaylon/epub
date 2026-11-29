@@ -297,7 +297,7 @@ change bumps `TRIM_VERSION`; if the shard bytes change, rename the cache (`vite.
 ## 8. Card (`DictionaryPopup.svelte`)
 
 Props `{session, onsave, onremove, ondownload}`; the `DefineSession` (lookup, CFI, auto-save,
-Translation) and placement are in [reader-engine.md §8](reader-engine.md). Hidden until
+Translation) is [reader-engine.md §8](reader-engine.md), placement §11. Hidden until
 placed; a polite live line.
 
 | State | Renders |

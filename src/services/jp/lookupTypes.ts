@@ -11,7 +11,7 @@ export interface DictEntry {
   id?: number
   headword: string
   reading: string
-  /** Downstep mora of `reading`; omitted for grammatical entries. */
+  /** Downstep mora of `reading`; omitted when every matched sense is a particle, auxiliary, copula or conjunction. */
   pitch?: number
   kanaOnly: boolean
   senses: Sense[]

@@ -1,7 +1,7 @@
 /**
  * Pointer and wheel input on the reading surface: pure gesture arithmetic (unit-tested),
  * the swipe / tap state machine on the `<foliate-view>` host (margins) and, via
- * `DocumentInput`, on each content document with key forwarding and selection reporting.
+ * `attachDocument`, on each content document with key forwarding and selection reporting.
  * Taps are the hot path: never add latency or a guard that can swallow one.
  */
 import { frameRectToTop, selectionText } from '../translation'

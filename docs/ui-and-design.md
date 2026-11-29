@@ -128,7 +128,7 @@ Keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (toolbar
 | `reader/AnnotationsPanel` | `onnavigate(cfi)`, `onremove(a)` | Highlights / Bookmarks tabs with counts (opens on Bookmarks when there are no highlights); `highlightGroups()` by chapter, 120 rows at a time (more on scroll); word records show the serif headword. |
 | `reader/SelectionToolbar` | `open`, `rect`, `vertical`, `canHighlight`, `onHighlight?`, `onCopy?` | Highlight · Copy capsule (`role="toolbar"`), placed by `placeNearWord`; below the selection first on coarse pointers (iOS's edit menu sits above). |
 | `reader/ProgressScrubber` | `fraction`, `sectionLabel`, `labelAt?(frac)`, `onseek?(frac)`, `rtl` | `role="slider"`. Drag arms past 8px touch / 4px mouse and seeks on release; a tap only flashes the thumb. Bubble, caption and `aria-valuetext` share one source. Home/End jump; arrows bubble to the reader. |
-| `reader/DictionaryPopup` | `session`, `onsave`, `onremove`, `ondownload?` | Floating card over a `DefineSession`, one action strip (Translation · Save/Remove). Content and placement: [japanese.md §8](japanese.md). |
+| `reader/DictionaryPopup` | `session`, `onsave`, `onremove`, `ondownload?` | Floating card over a `DefineSession`, one action strip (Translation · Save/Remove). Content: [japanese.md §8](japanese.md); placement: [reader-engine.md §11](reader-engine.md). |
 
 Utilities (`src/lib/util/`): `placeNearWord` / `roomNearWord` / `placeAnchored` / `wordAnchor`
 (`anchoredPosition.ts`, §9); `inChromeToggleBand` / `isGhostClick` (`chromeBand.ts`; band =
