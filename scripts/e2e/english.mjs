@@ -9,10 +9,11 @@
 // Starts `vite` (dev, for `window.__tsuzuri`), downloads the book from the shelf's Included
 // books, opens コンビニ人間 (konbini-ningen, ~98% translated) and drives it with synthetic pointer
 // events on the content document. Prints one line per check; exits 1 if any failed.
-import { launch, serve, sleep } from './lib.mjs'
+import { bundledCardByTitle, launch, serve, sleep } from './lib.mjs'
 
 const devices = process.argv.slice(2).length ? process.argv.slice(2) : ['ipad', 'iphone', 'desktop']
 const TITLE = 'コンビニ人間'
+const EN_BTN = 'button[aria-label="Show English"]'
 let failed = 0
 const check = (name, ok, extra = '') => {
   if (!ok) failed++
@@ -145,6 +146,8 @@ async function run(device, url) {
   await page.evaluateOnNewDocument(() => localStorage.setItem('tsuzuri:hinted', '1'))
   await page.goto(url, { waitUntil: 'networkidle0' })
   const shot = (name) => page.screenshot({ path: `/tmp/en-${device}-${name}.png` })
+  /** The top-bar Show English button's aria-pressed ('true'/'false'), or null when it isn't rendered. */
+  const englishPressed = () => page.$eval(EN_BTN, (b) => b.getAttribute('aria-pressed')).catch(() => null)
   /** The card's state for unit `tz`, once its lookup has settled. */
   const st = async (tz) => {
     await page.waitForFunction(() => !document.querySelector('.popup .skel'), { timeout: 10_000 }).catch(() => {})
@@ -174,15 +177,14 @@ async function run(device, url) {
   try {
     // Fresh profile: download the book from the shelf's Included books, then open it.
     const lib = (t) => [...document.querySelectorAll('button.card:not(.bundled-card)')].find((b) => b.querySelector('.title')?.textContent === t)
-    await page.waitForFunction((t) => document.querySelector(`button.bundled-card[aria-label^="Download ${t},"]`), { timeout: 60_000 }, TITLE)
-    await page.evaluate((t) => document.querySelector(`button.bundled-card[aria-label^="Download ${t},"]`).click(), TITLE)
+    await (await bundledCardByTitle(page, TITLE)).evaluate((b) => b.click())
     await page.waitForFunction(`(${lib})(${JSON.stringify(TITLE)})`, { timeout: 120_000 })
     await page.evaluate(`(${lib})(${JSON.stringify(TITLE)}).click()`)
     await page.waitForFunction(() => window.__tsuzuri?.doc && window.__tsuzuri.controller, { timeout: 60_000 })
     await page.evaluate(HELPERS)
     await sleep(1500)
     check(`${device}: English known at the cover (three-group top bar)`, !!(await page.$('header.bar.top.three')))
-    check(`${device}: top-bar English button`, !!(await page.$('button[aria-label="Hide English"]')))
+    check(`${device}: top-bar English button (pressed)`, (await englishPressed()) === 'true')
     await shot('cover')
 
     for (const mode of ['vertical', 'horizontal']) {
@@ -340,15 +342,17 @@ async function run(device, url) {
       } else missing(`${p}: English on screen in show-all`)
       await shot(`${mode}-all-again`)
       // The top-bar languages button keeps the page too (hide, then show again).
-      for (const label of ['Hide English', 'Show English']) {
-        if (!(await page.$(`button[aria-label="${label}"]`))) await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
+      for (const expected of ['false', 'true']) {
+        if (!(await page.$(EN_BTN))) await page.evaluate(() => window.__tapHost(innerWidth / 2, innerHeight * 0.04))
         await sleep(400)
         await page.evaluate(() => window.__saveCentre())
-        await page.evaluate((l) => document.querySelector(`button[aria-label="${l}"]`)?.click(), label)
+        const btn = await page.$(EN_BTN)
+        if (!btn) throw new Error(`${p}: top-bar Show English button missing`) // don't leak state into the next pass
+        await btn.evaluate((b) => b.click())
         await sleep(900)
         const kept = await page.evaluate(() => window.__centreOnScreen())
-        const pressed = await page.evaluate(() => document.querySelector('button[aria-pressed]')?.getAttribute('aria-pressed'))
-        check(`${p}: languages button '${label}' keeps the page centre`, kept !== false && pressed === String(label === 'Show English'), `${kept} ${pressed}`)
+        const pressed = await englishPressed()
+        check(`${p}: Show English button (pressed → ${expected}) keeps the page centre`, kept !== false && pressed === expected, `${kept} ${pressed}`)
       }
     }
   } finally {

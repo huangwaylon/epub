@@ -7,10 +7,12 @@
 // (docs/development.md). tap/swipe coordinates are top-window.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
 export const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
 const touch = { isMobile: true, hasTouch: true }
 export const DEVICES = {
@@ -29,15 +31,18 @@ const SAFARI_UA = {
 }
 
 /** Start `vite` (dev, base /) or `vite preview` (dist, base /epub/) and wait for its URL.
- *  Spawns the vite binary itself (not npx), so `close()` stops the server that listens. */
+ *  Spawns the vite binary itself (not npx), so `close()` stops the server that listens.
+ *  `VITE_LOG=1` echoes vite's output. */
 export function serve(mode = 'dev', port = mode === 'dev' ? 5199 : 5299, { timeoutMs = 30000 } = {}) {
   const args = [...(mode === 'dev' ? [] : ['preview']), '--port', String(port), '--strictPort']
-  const proc = spawn('node_modules/.bin/vite', args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  const proc = spawn(`${ROOT}node_modules/.bin/vite`, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] })
   const url = `http://localhost:${port}${mode === 'dev' ? '/' : '/epub/'}`
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => (proc.kill(), reject(new Error(`vite did not start within ${timeoutMs} ms`))), timeoutMs)
+    if (process.env.VITE_LOG) proc.stdout.pipe(process.stdout) // e.g. a mid-run "optimized dependencies changed. reloading"
     proc.stdout.on('data', (d) => /Local:/.test(String(d)) && (clearTimeout(timer), resolve({ url, close: () => proc.kill() })))
-    proc.on('exit', (code) => (clearTimeout(timer), reject(new Error(`vite exited ${code}`))))
+    proc.on('error', (e) => (clearTimeout(timer), reject(e)))
+    proc.on('exit', (code) => (clearTimeout(timer), reject(new Error(`vite exited ${code} (port ${port} in use?)`))))
   })
 }
 
@@ -86,6 +91,17 @@ export async function openBookByTitle(page, title) {
   if (!ok) throw new Error(`book not found: ${title}`)
   await page.evaluate(`(${find})(${JSON.stringify(title)}).click()`)
   await waitDoc(page)
+}
+
+/** The shelf's Included-books card titled exactly `title` (the card is aria-labelledby its
+ *  cp-/ct-/cs- parts; ct- is the title), once it renders. */
+export async function bundledCardByTitle(page, title, timeout = 60_000) {
+  const handle = await page
+    .waitForFunction((t) => [...document.querySelectorAll('button.bundled-card')].find((b) => b.querySelector('[id^="ct-"]')?.textContent === t), { timeout }, title)
+    .catch(() => null)
+  const el = handle?.asElement()
+  if (!el) throw new Error(`bundled book not found: ${title}`)
+  return el
 }
 
 /** On-screen Japanese glyphs of the current page: top-window centre (sx, sy), iframe-local (lx, ly). */

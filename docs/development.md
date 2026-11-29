@@ -5,7 +5,8 @@ Setup, scripts, tests, and verification in a browser and on a device. CI and Git
 
 ## 1. Setup
 
-- Node `^20.19 || >=22.12` (Vite 8's floor; CI uses Node 24), ESM throughout. `npm install`.
+- Node `^22.12 || >=24` (`engines` in `package.json`: puppeteer-core needs ≥22.12 and
+  vite-plugin-svelte 7 excludes Node 23; CI uses Node 24), ESM throughout. `npm install`.
 - `sharp` (the generator scripts' only extra dependency) lives in `scripts/package.json`, outside
   the root lockfile: `npm --prefix scripts install` before running a generator. CI never
   installs it ([deployment.md §3](deployment.md#3-sharp-is-local-only)).
@@ -39,7 +40,7 @@ Generators (dev-only, `sharp` from `scripts/node_modules`; `npm --prefix scripts
 ## 3. Tooling notes
 
 - **Two tsconfigs:** `tsconfig.app.json` (app; svelte-check; excludes `src/vendor/**`) and
-  `tsconfig.node.json` (only `vite.config.ts`). `src/vite-env.d.ts` declares the PWA virtual
+  `tsconfig.node.json` (`vite.config.ts`, `vitest.config.ts`). `src/vite-env.d.ts` declares the PWA virtual
   modules, `__APP_VERSION__` (commit date + short SHA) and `__PWA_DEV__`, injected by `define`.
 - **kuromoji loader shim:** `src/services/jp/kuromojiLoader.cjs` is aliased in `vite.config.ts`
   twice: `resolve.alias` (build) and an `optimizeDeps.rolldownOptions` plugin (the dev prebundle
@@ -91,12 +92,12 @@ the point; a furigana probe resolves to the ruby base, `null` is a dead tap.
 
 ### Scripted checks (`scripts/e2e/`)
 
-`lib.mjs` is the harness. `serve('dev' | 'preview', port)` starts Vite;
+`lib.mjs` is the harness. `serve('dev' | 'preview', port)` starts the repo's Vite (`VITE_LOG=1` echoes its output);
 `launch(device, url, {profile, from})` uses a fresh profile, or a persistent one at
 `/tmp/tsz-prof/<profile>` cloned on first use from `/tmp/tsz-prof/<from>` (default `template`;
 `null` = empty; data belongs to the origin it was made on). Devices: `ipad` 1210×834,
 `ipad-1194`, `ipad-portrait`, `iphone` 393×852, `iphone-landscape`, `iphone-se`, `desktop`.
-Helpers: `openBookByTitle`, `waitDoc`, `visibleGlyphs`, `tap`, `swipe` (sets `screenX`; dx > 0
+Helpers: `openBookByTitle`, `bundledCardByTitle` (an Included-books card), `waitDoc`, `visibleGlyphs`, `tap`, `swipe` (sets `screenX`; dx > 0
 advances vertical-rl), `realTap`/`realSwipe` (CDP touch), `location`, `logs`, `setDevice`, `shot`.
 
 | Script | Checks |

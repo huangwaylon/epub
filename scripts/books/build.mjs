@@ -8,7 +8,7 @@
 // re-encoded. Writes <slug>.epub, a <slug>.webp
 // cover thumbnail, and catalog.json (the shelf's list of downloadable books).
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
 import sharp from 'sharp'
@@ -160,3 +160,12 @@ for (const slug of order) {
   catalog.push(await buildBook(slug))
 }
 writeFileSync(catalogPath, JSON.stringify(catalog, null, 2) + '\n')
+
+// Outputs no catalog entry references (a book dropped from books/catalog.json) would still
+// ship, and their covers be precached: a full build deletes them, a partial one only warns.
+const referenced = new Set(catalog.flatMap((b) => [b.file, b.cover]))
+for (const f of readdirSync(OUT)) {
+  if (!/\.(epub|webp)$/.test(f) || referenced.has(f)) continue
+  if (only.length) console.warn(`warning: ${join(OUT, f)} has no catalog entry (a full build deletes it)`)
+  else rmSync(join(OUT, f)), console.log(`removed stale ${join(OUT, f)}`)
+}
