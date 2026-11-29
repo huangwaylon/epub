@@ -2,23 +2,12 @@
   import { settings, updateSettings } from '../../stores/settings.svelte'
   import Segmented from '../components/Segmented.svelte'
   import Icon from '../components/Icon.svelte'
-  import type { ThemeName, WritingModePref } from '../../services/types'
+  import { THEME_OPTIONS } from '../util/themeOptions'
+  import type { WritingModePref } from '../../services/types'
 
-  let {
-    hasEnglish = false,
-    onchange,
-  }: {
-    /** The open book carries English: show the Translation section. */
-    hasEnglish?: boolean
-    onchange: (kind: 'appearance' | 'layout' | 'writingmode' | 'english') => void
-  } = $props()
+  /** The open book carries English: show the Translation section. */
+  let { hasEnglish = false }: { hasEnglish?: boolean } = $props()
 
-  const themeOpts: { value: ThemeName; label: string }[] = [
-    { value: 'auto', label: 'Auto' },
-    { value: 'light', label: 'Light' },
-    { value: 'sepia', label: 'Sepia' },
-    { value: 'dark', label: 'Dark' },
-  ]
   const fontOpts: { value: 'serif' | 'sans'; label: string; lang: string; ariaLabel: string }[] = [
     { value: 'serif', label: '明朝', lang: 'ja', ariaLabel: 'Mincho (serif)' },
     { value: 'sans', label: 'ゴシック', lang: 'ja', ariaLabel: 'Gothic (sans-serif)' },
@@ -39,9 +28,7 @@
   function step(key: StepKey, dir: 1 | -1) {
     const { delta, min, max } = LIMITS[key]
     const next = Math.min(max, Math.max(min, Math.round((settings[key] + dir * delta) * 100) / 100))
-    if (next === settings[key]) return
-    updateSettings({ [key]: next })
-    onchange(key === 'marginScale' ? 'layout' : 'appearance')
+    if (next !== settings[key]) updateSettings({ [key]: next })
   }
   const atMin = (k: StepKey) => settings[k] <= LIMITS[k].min + 1e-9
   const atMax = (k: StepKey) => settings[k] >= LIMITS[k].max - 1e-9
@@ -54,7 +41,7 @@
       <button class="icon-btn step" onclick={() => step(key, -1)} disabled={atMin(key)} aria-label={less}>
         <Icon name="minus" size="sm" />
       </button>
-      <span class="val">{value}</span>
+      <span class="val" aria-live="polite">{value}</span>
       <button class="icon-btn step" onclick={() => step(key, 1)} disabled={atMax(key)} aria-label={more}>
         <Icon name="plus" size="sm" />
       </button>
@@ -62,18 +49,24 @@
   </div>
 {/snippet}
 
+{#snippet toggle(id: string, name: string, key: 'highlightLookups' | 'showEnglish')}
+  <div class="settings-row">
+    <span {id}>{name}</span>
+    <button class="switch" class:on={settings[key]} role="switch" aria-checked={settings[key]} aria-labelledby={id}
+      onclick={() => updateSettings({ [key]: !settings[key] })}><span class="knob"></span></button>
+  </div>
+{/snippet}
+
 <div class="settings-stack">
   <section class="settings-section">
     <h3 class="settings-h">Theme</h3>
-    <Segmented
-      label="Theme"
-      value={settings.theme}
-      options={themeOpts}
-      onchange={(v) => {
-        updateSettings({ theme: v })
-        onchange('appearance')
-      }}
-    />
+    <Segmented label="Theme" value={settings.theme} options={THEME_OPTIONS} onchange={(v) => updateSettings({ theme: v })} />
+  </section>
+
+  <section class="settings-section">
+    <h3 class="settings-h">Dictionary</h3>
+    {@render toggle('hl-lookups', 'Highlight looked-up words', 'highlightLookups')}
+    <p class="settings-hint">Saves looked-up words to Highlights; skips grammar.</p>
   </section>
 
   <section class="settings-section">
@@ -82,10 +75,7 @@
       label="Typeface"
       value={settings.fontFamily}
       options={fontOpts}
-      onchange={(v) => {
-        updateSettings({ fontFamily: v })
-        onchange('appearance')
-      }}
+      onchange={(v) => updateSettings({ fontFamily: v })}
     />
     <div class="rows">
       {@render stepper('fontScale', 'Text size', `${Math.round(settings.fontScale * 100)}%`, 'Smaller text', 'Larger text')}
@@ -100,51 +90,15 @@
       label="Writing direction"
       value={settings.writingMode}
       options={wmOpts}
-      onchange={(v) => {
-        updateSettings({ writingMode: v })
-        onchange('writingmode')
-      }}
+      onchange={(v) => updateSettings({ writingMode: v })}
     />
-  </section>
-
-  <section class="settings-section">
-    <h3 class="settings-h">Dictionary</h3>
-    <div class="settings-row">
-      <span id="hl-lookups">Highlight looked-up words</span>
-      <button
-        class="switch"
-        class:on={settings.highlightLookups}
-        role="switch"
-        aria-checked={settings.highlightLookups}
-        aria-labelledby="hl-lookups"
-        onclick={() => updateSettings({ highlightLookups: !settings.highlightLookups })}
-      >
-        <span class="knob"></span>
-      </button>
-    </div>
-    <p class="settings-hint">Tap any word to look it up. When on, each word you look up is marked yellow and saved to Highlights &amp; Bookmarks.</p>
   </section>
 
   {#if hasEnglish}
     <section class="settings-section">
       <h3 class="settings-h">Translation</h3>
-      <div class="settings-row">
-        <span id="show-english">Show English</span>
-        <button
-          class="switch"
-          class:on={settings.showEnglish}
-          role="switch"
-          aria-checked={settings.showEnglish}
-          aria-labelledby="show-english"
-          onclick={() => {
-            updateSettings({ showEnglish: !settings.showEnglish })
-            onchange('english')
-          }}
-        >
-          <span class="knob"></span>
-        </button>
-      </div>
-      <p class="settings-hint">English follows each passage. When off, tap a word and choose Show translation to read its passage’s English in the card.</p>
+      {@render toggle('show-english', 'Show English', 'showEnglish')}
+      <p class="settings-hint">English follows each passage. In 縦書き it runs sideways; choose 横書き under Writing direction above. When off, the card offers each passage’s English.</p>
     </section>
   {/if}
 </div>

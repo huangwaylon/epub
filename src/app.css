@@ -1,4 +1,4 @@
-/* Tsuzuri design tokens, palettes, base styles and shared primitives. See docs/ui-and-design.md. */
+/* Tsuzuri tokens, palettes, base styles, primitives (docs/ui-and-design.md). Wide = (min-width: 768px) and (min-height: 500px). */
 
 :root {
   /* Type */
@@ -17,6 +17,8 @@
   --fs-title: 20px;
   --fs-headword: 24px;
   --fs-display: clamp(30px, 2.4vw + 18px, 36px);
+  --lh-tight: 1.3;
+  --lh-normal: 1.45;
 
   /* Spacing (4pt) */
   --sp-1: 4px;
@@ -41,29 +43,32 @@
   --tap: 44px;
   --control-h: 44px;
   --icon-sm: 18px;
+  --bar-h: 52px;
+  --toast-lift: var(--sp-5); /* Toast's bottom offset; raised while the reader's bottom bar shows */
 
   /* Elevation */
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.06);
   --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.1), 0 12px 40px rgba(0, 0, 0, 0.14);
   --shadow-3: 0 8px 24px rgba(0, 0, 0, 0.14), 0 24px 64px rgba(0, 0, 0, 0.18);
 
-  /* Glass (--glass-bg-strong: denser, for glass that carries text) */
+  /* Glass is for the chrome bars only; anything carrying text sits on opaque --paper-raised. */
   --glass-mix: 72%;
   --glass-bg: color-mix(in srgb, var(--paper-raised) var(--glass-mix), transparent);
-  --glass-bg-strong: color-mix(in srgb, var(--paper-raised) 88%, transparent);
   --glass-filter: blur(24px) saturate(1.6);
   --glass-shadow: var(--glass-edge), var(--shadow-2);
 
-  /* z-index */
+  /* Saved-highlight yellow; mirrors HIGHLIGHT_HEX in services/types.ts (change both). */
+  --highlight: #ffd54a;
+
+  /* z-index (the card and the selection toolbar never coexist: both --z-popup) */
   --z-ribbon: 12;
   --z-readout: 15;
   --z-bars: 20;
   --z-overlay: 30;
   --z-scrim: 40;
   --z-sheet: 41;
+  --z-toast: 45;
   --z-popup: 50;
-  --z-toolbar: 52;
-  --z-toast: 60;
 
   /* Motion (mirrored by DUR in lib/util/motion.svelte.ts) */
   --dur-instant: 90ms;
@@ -79,16 +84,6 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur-instant: 0ms;
-    --dur-fast: 0ms;
-    --dur-base: 0ms;
-    --dur-slow: 0ms;
-    --press-scale: 1;
-  }
 }
 
 /* Palettes */
@@ -110,6 +105,10 @@
   --danger: #c0392b;
   --scrim: rgba(33, 29, 23, 0.32);
   --glass-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.7), 0 0 0 0.5px rgba(33, 29, 23, 0.1);
+  --swatch-ring: color-mix(in srgb, var(--ink) 50%, transparent); /* ≥3:1 on glass */
+  --overlayer-highlight-opacity: 0.4; /* saved highlights, read by foliate's overlayer */
+  --overlayer-highlight-blend-mode: multiply; /* keeps ink dark */
+  --unit-mark: #3d7a99; /* the card's translated unit underline: ≥3:1 on paper and the yellow */
 }
 
 :root[data-theme='sepia'] {
@@ -129,6 +128,7 @@
   --danger: #b23a26;
   --scrim: rgba(57, 43, 28, 0.34);
   --glass-edge: inset 0 0 0 0.5px rgba(255, 250, 236, 0.7), 0 0 0 0.5px rgba(74, 58, 41, 0.12);
+  --swatch-ring: color-mix(in srgb, var(--ink) 60%, transparent);
 }
 
 :root[data-theme='dark'] {
@@ -150,6 +150,10 @@
   --glass-mix: 68%;
   --glass-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.4);
   --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.35);
+  --swatch-ring: color-mix(in srgb, var(--ink) 45%, transparent);
+  --overlayer-highlight-opacity: 0.22;
+  --overlayer-highlight-blend-mode: normal;
+  --unit-mark: #6fa6c0;
 }
 
 /* Base */
@@ -161,8 +165,6 @@
 html,
 body {
   margin: 0;
-  height: 100%;
-  height: 100dvh;
   /* A cold iOS standalone launch under-reports 100dvh; viewport.ts publishes --doc-height. */
   height: var(--doc-height, 100dvh);
   overflow: hidden;
@@ -176,8 +178,6 @@ body {
 }
 
 #app {
-  height: 100%;
-  height: 100dvh;
   height: var(--doc-height, 100dvh);
 }
 
@@ -186,17 +186,12 @@ button {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-}
-
-button {
-  font: inherit;
-  color: inherit;
   border: 0;
   background: none;
-  cursor: pointer;
   touch-action: manipulation;
 }
 
+button,
 input,
 textarea {
   font: inherit;
@@ -208,7 +203,6 @@ textarea {
   outline-offset: 2px;
 }
 
-/* Primitives */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -266,6 +260,59 @@ textarea {
 .icon-btn.btn-primary {
   color: var(--on-accent);
   background: var(--accent);
+}
+
+/* Shared :hover rules, gated to fine pointers: on iOS a :hover sticks after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  button {
+    cursor: pointer;
+  }
+  .icon-btn:not(.btn-primary):hover,
+  .btn-tinted:hover {
+    background: var(--accent-soft);
+  }
+  .btn-primary:hover {
+    filter: brightness(1.05);
+  }
+}
+
+/* Inline text action (card footer, Retry, …). */
+.text-btn {
+  min-height: var(--control-h);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--accent);
+}
+.text-btn:active {
+  background: var(--control-track);
+}
+
+/* Determinate progress: <div class="meter"><div style="width:N%"></div></div>. */
+.meter {
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.meter > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+/* Highlight swatch: an empty ring ("not saved") or filled yellow ("saved"). */
+.hl-swatch {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 0 0 1.5px var(--swatch-ring);
+}
+.hl-swatch.filled {
+  background: var(--highlight);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--highlight) 60%, var(--ink));
 }
 
 /* Not for anything on screen during a page slide: backdrop-filter re-samples every frame. */
@@ -351,41 +398,20 @@ textarea {
 .settings-hint {
   margin: 0;
   font-size: var(--fs-caption);
-  line-height: 1.45;
+  line-height: var(--lh-normal);
   color: var(--ink-soft);
 }
 
-@keyframes t-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes t-fade-in {
-  to {
-    opacity: 1;
-  }
-}
-@keyframes t-indeterminate {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(250%);
-  }
-}
-@keyframes t-pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-@keyframes t-pop {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.96);
-  }
-}
+@keyframes t-spin { to { transform: rotate(360deg); } }
+@keyframes t-fade-in { to { opacity: 1; } }
+@keyframes t-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes t-pulse { 50% { opacity: 0.45; } }
+@keyframes t-pop { from { opacity: 0; transform: translateY(4px) scale(0.96); } }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+  }
   * {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;

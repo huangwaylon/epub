@@ -69,7 +69,7 @@
     text-align: start;
     padding: var(--sp-3) var(--sp-1);
     font-size: var(--fs-body);
-    line-height: 1.4;
+    line-height: var(--lh-normal);
     color: var(--ink);
     border-bottom: 1px solid var(--line);
   }
@@ -81,7 +81,7 @@
   }
   .toc-row.current {
     color: var(--accent);
-    font-weight: 650;
+    font-weight: 600;
   }
   .toc-row:disabled {
     color: var(--ink-faint);

@@ -18,27 +18,24 @@ export function dur(ms: number): number {
   return motion.reduced ? 0 : ms
 }
 
-/** The CSS breakpoint. */
-function isWide(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(min-width: 768px)').matches
-}
+const matches = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches
 
-/** Sheet enter/exit: rise on phones, scale+fade on iPad (card or popover). */
+/** Sheet enter/exit: rise on phones, scale+fade for the iPad card and any ≥768px popover. */
 export function sheetMotion(
   _node: Element,
   { intro = true, popover = false }: { intro?: boolean; popover?: boolean } = {},
 ): TransitionConfig {
   const duration = dur(intro ? DUR.slow : DUR.base)
   const easing = intro ? cubicOut : cubicIn
-  if (!isWide()) {
-    return { duration, easing, css: (t, u) => `transform: translateY(${u * 100}%)` }
-  }
-  if (popover) {
+  if (popover && matches('(min-width: 768px)')) {
     return {
       duration,
       easing,
       css: (t, u) => `opacity:${t}; transform: translateY(${-u * 8}px) scale(${1 - u * 0.04})`,
     }
+  }
+  if (!matches('(min-width: 768px) and (min-height: 500px)')) {
+    return { duration, easing, css: (t, u) => `transform: translateY(${u * 100}%)` }
   }
   return {
     duration,
