@@ -92,7 +92,8 @@ npm test         # vitest
 npm run build    # production build → dist/ (base /epub/)
 ```
 - **Test book:** `node scripts/make-test-epub.mjs` → `test-books/tsuki-to-neko.epub`
-  (vertical JP, ruby, conjugated verbs, multi-page).
+  (vertical JP, ruby, conjugated verbs, multi-page). Generators need `sharp`:
+  `npm --prefix scripts install` once (local-only, not in CI).
 - **Browser check:** the **tsuzuri-verify** skill; the one harness is `scripts/e2e/lib.mjs`
   (puppeteer-core + system Chrome, touch presets `ipad` 1210×834, `iphone` 393×852, …;
   `english.mjs`, `shelf.mjs`, `perf.mjs`). Verify the interaction model above. Console: only
@@ -115,7 +116,7 @@ npm run build    # production build → dist/ (base /epub/)
   (`extractTextAt`/`rangeForSpan`) is on the main thread. Worker: warmed once `dict.ready`
   (the single lookup gate), re-created on resume if `pingLookup()` fails, shed after 60 s
   backgrounded, disposed on exit. A tap waits ≤1.2 s for an in-flight kuromoji build; only
-  ready-derived results are cached, never mid-download. `lookupOutcome` is hit/miss/unavailable.
+  ready-derived hits are cached, never mid-download. `lookupOutcome` is hit/miss/unavailable.
 - **kuromoji dict:** 11 trimmed `*.dat.gz` (~11 MB, ≈33 MB resident) staged to
   `public/kuromoji/dict/` (gitignored; `tid_pos` dropped, boundaries from the lattice, pinned
   by `segment.golden.test.ts`). `kuromojiLoader.cjs` (aliased in `vite.config.ts`) inflates
@@ -143,7 +144,8 @@ npm run build    # production build → dist/ (base /epub/)
   section; (13) `epub.js` puts a script-blocking, network-blocking CSP `<meta>` in every
   content doc and strips scripts/handlers from SVG spine docs, routing every
   document-capable media type (`;charset`, any XML) through that path and serving any other
-  document-like blob as text/plain (book scripts would run with the app's origin and storage). `animated` stays **off**; turns are animated by the app. Content is in a
+  document-like blob as text/plain (book scripts would run with the app's origin and
+  storage). `animated` stays **off**; turns are animated by the app. Content is in a
   **closed-shadow iframe**, reachable only via foliate's `load` event `doc` (or `__tsuzuri`).
 - **Layout comes from settings, not the viewport:** `layoutFor` (`reader/layout.ts`) —
   margin from the short screen side, 2-up in landscape, 縦書き columns capped on one centred
@@ -164,7 +166,7 @@ npm run build    # production build → dist/ (base /epub/)
   seeded before `open()`; the `annotations` store is an immutable `$state.raw` array with maps;
   all create/remove goes through `addHighlight`/`removeHighlight` in `Reader.svelte` (paint
   first, persist in background, dedupe on CFI).
-- **iOS storage/import:** EPUB import is `<input type="file">` only; OPFS with IndexedDB
+- **iOS storage/import:** EPUB import is `<input type="file">` only (encrypted/DRM EPUBs rejected); OPFS with IndexedDB
   fallback; installed PWAs are exempt from 7-day eviction. Progress lives in IDB only,
   written per relocate after the first user move. A deleted book is hidden at once and
   hard-deleted when its Undo toast expires (a pending delete still counts as held). Bundled

@@ -16,7 +16,8 @@ harness, checklist, on-device).
 
 1. **Gates:** `npm run check` and `npm test` clean; `npm run build` for build/PWA changes.
 2. **Serve:** `npm run dev` (restart after editing `vite.config.ts`). Test book:
-   `test-books/tsuki-to-neko.epub` (regenerate with `node scripts/make-test-epub.mjs`). For
+   `test-books/tsuki-to-neko.epub` (regenerate with `node scripts/make-test-epub.mjs`;
+   `npm --prefix scripts install` once for `sharp`). For
    English, download a bundled book from the shelf's **Included books**.
 3. **Drive the app** — pick one:
    - **chrome-devtools MCP** (interactive; load the tools via ToolSearch): `new_page` →
