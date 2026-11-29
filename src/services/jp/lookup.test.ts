@@ -35,7 +35,7 @@ vi.mock('./segment', () => ({
   },
 }))
 
-import { resolveLookup, warmup } from './lookup'
+import { posLabel, resolveLookup, warmup } from './lookup'
 
 const resolveAt = async (text: string, tapOffset: number, ruby?: RubySpan[]) => (await resolveLookup(text, tapOffset, ruby)).result
 const lookupAt = resolveAt
@@ -128,6 +128,15 @@ describe('lookupAt', () => {
     expect(res!.matchStart).toBe(0)
     expect(res!.matchLength).toBe(2)
     expect(res!.entries[0].headword).toBe('決心')
+  })
+
+  it('never cuts an astral kanji in half (に + the high surrogate of 𠮟 is not に)', async () => {
+    segmenterReadyValue = false
+    tokenSpanImpl = () => null
+    setDict({ に: [word({ r: 'に', pos: ['prt'], glosses: ['at'] })] })
+    // 𠮟 is two UTF-16 units; a tap on it (offset 1, its high half) has no entry of its own.
+    expect(await lookupAt('に𠮟', 1)).toBeNull()
+    expect(await lookupAt('𠮟に', 2)).toMatchObject({ matchStart: 2, matchLength: 1 })
   })
 
   it('prefers the longest covering match in the greedy fallback', async () => {
@@ -700,6 +709,17 @@ describe('greedy fallback concurrency', () => {
   })
 })
 
+describe('posLabel', () => {
+  it.each([
+    ['adj-pn', 'pre-noun adjectival'], // この, 大きな
+    ['v1-s', 'ichidan verb'], // くれる
+    ['v5k-s', 'godan verb'],
+    ['adj-ix', 'adjective'],
+    ['vs-c', 'verb'],
+    ['n-adv', 'n-adv'], // unlisted: the code itself
+  ])('%s → %s', (code, label) => expect(posLabel(code)).toBe(label))
+})
+
 describe('warmup', () => {
   it('opens the worker IndexedDB connection alongside the kuromoji build', async () => {
     setDict({})
@@ -711,12 +731,15 @@ describe('warmup', () => {
 
 // --- Golden: real kuromoji boundaries + real JMdict records ------------------------
 //
-// lookup.golden.json holds the raw `getWords(term, { matchType: 'exact' })`
-// records (trimmed to the fields lookup.ts reads) for every term these cases query, dumped
-// from the real JMdict in the browser; a term JMdict lacks is an explicit []. Token spans
-// come from stock kuromoji over the package IPADIC — the same boundaries as the app's lean
-// path (segment.golden.test.ts). A term absent from the JSON fails the case and is listed:
-// dump those, merge them into the JSON, and repeat until the case queries nothing new.
+// lookup.golden.json holds the raw `getWords(term, { matchType: 'exact' })` records for every
+// term these cases query, dumped from the real JMdict by scripts/e2e/dump-golden.mjs (a browser
+// profile with the dictionary downloaded); a term JMdict lacks is an explicit []. Records are
+// trimmed to the fields lookup.ts reads: { id, k: [{ ent, p?, i?, match, matchRange? }],
+// r: [{ ent, p?, i?, a?, match, matchRange? }], s: [{ pos, misc?, match, g: [{ str }] }] }.
+// Token spans come from stock kuromoji over the package IPADIC — the same boundaries as the
+// app's lean path (segment.golden.test.ts). A term absent from the JSON fails the case and is
+// listed: dump those (`node scripts/e2e/dump-golden.mjs --profile <name> term…`) and repeat
+// until the case queries nothing new.
 
 describe('golden — real tokenization and dictionary data', () => {
   let tok: any
@@ -730,6 +753,16 @@ describe('golden — real tokenization and dictionary data', () => {
       require('@sglkc/kuromoji').builder({ dicPath }).build((err: unknown, t: unknown) => (err ? reject(err) : resolve(t))),
     )
   }, 60_000)
+
+  it('every golden record has the trimmed shape lookup.ts reads', () => {
+    const forms = (fs: any[]) => fs.every((f) => typeof f.ent === 'string' && typeof f.match === 'boolean')
+    for (const [term, records] of Object.entries(golden as Record<string, any[]>))
+      for (const w of records)
+        expect(
+          typeof w.id === 'number' && forms(w.k) && forms(w.r) && w.s.every((s: any) => Array.isArray(s.pos) && typeof s.match === 'boolean' && s.g.every((g: any) => typeof g.str === 'string')),
+          term,
+        ).toBe(true)
+  })
 
   // lookup.ts folds a failed read to [], so a missing term is also recorded and fails the case.
   let missing: string[] = []
@@ -1083,10 +1116,81 @@ describe('golden — real tokenization and dictionary data', () => {
     ['十五歳', 2, '歳', 'さい'],
     ['二百歳', 2, '歳', 'さい'], // not 百歳 read ももとせ
     ['三十人', 2, '人', 'にん'], // the suffix じん attaches too; jpdict lists it first
+    ['３０人', 2, '人', 'にん'], // Arabic digits behave like a kanji numeral
   ])('a number is never cut in half; its counter attaches: %s @%i → %s【%s】', async (text, at, span, reading) => {
     const r = await look(text, at)
     expect(r.span).toBe(span)
     expect(r.readings.slice(0, 2)).toContain(reading)
+  })
+
+  it.each([
+    ['２５歳', 2, 'さい'], // not 歳 read とし
+    ['彼は25歳だ', 4, 'さい'],
+    ['５年前', 1, 'ねん'],
+    ['2023年', 4, 'ねん'],
+  ])('a counter after Arabic digits reads as the counter: %s @%i → %s', async (text, at, reading) => {
+    const r = await look(text, at)
+    expect([r.span, r.readings[0]]).toEqual([text[at], reading])
+  })
+
+  it.each([
+    ['行かなきゃ', 0, '行かなきゃ', '行く', ['negative', '-ba', 'colloquial']],
+    ['行かなけりゃ', 0, '行かなけりゃ', '行く', ['negative', '-ba', 'colloquial']],
+    ['見なくちゃ', 0, '見なくちゃ', '見る', ['negative', '-ba', 'colloquial']],
+    ['勉強しなきゃ', 2, 'しなきゃ', 'する', ['negative', '-ba', 'colloquial']],
+    ['行かねば', 0, '行かねば', '行く', ['negative', '-ba', 'colloquial']],
+    ['知らねえ', 0, '知らねえ', '知る', ['negative', 'colloquial']],
+    ['知らねぇ', 0, '知らねぇ', '知る', ['negative', 'colloquial']],
+    ['わかんない', 0, 'わかんない', 'わかる', ['negative', 'colloquial']], // 分かる, usually kana
+    ['食べちゃだめ', 0, '食べちゃ', '食べる', ['-te', 'colloquial']],
+    ['読んじゃだめ', 0, '読んじゃ', '読む', ['-te', 'colloquial']],
+  ])('a colloquial contraction deinflects: %s @%i → %s (%s)', async (text, at, span, head, reasons) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0], r.reasons]).toEqual([span, head, reasons])
+  })
+
+  it.each([
+    ['いいねえ', 0, 'いい', 'いい'], // sentence-final ねえ: no verb いいる
+    ['したねえ', 0, 'した', 'する'],
+    ['おばあちゃんが', 0, 'おばあちゃん', 'おばあちゃん'],
+    ['おもちゃが', 0, 'おもちゃ', 'おもちゃ'],
+    ['本じゃない', 1, 'じゃない', 'じゃない'], // the copula, not a te-form
+  ])('a look-alike is no contraction: %s @%i → %s', async (text, at, span, head) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, head])
+    expect(r.reasons ?? []).not.toContain('colloquial')
+  })
+
+  it.each([
+    ['𠮟る', 0, '𠮟る', []],
+    ['𠮟った', 0, '𠮟った', ['past']],
+    ['母に𠮟られた', 2, '𠮟られた', ['passive', 'past']],
+  ])('an astral kanji (unknown to IPADIC) carries its okurigana: %s @%i → 叱る', async (text, at, span, reasons) => {
+    const r = await look(text, at)
+    // The 2010 jōyō spelling 𠮟る of 叱る's record (untagged, usually kana): not the interjection 𠮟 (しっ).
+    expect([r.span, r.heads[0], r.readings[0], r.reasons]).toEqual([span, '𠮟る', 'しかる', reasons])
+  })
+
+  it('a tap on the お of お〜になる is the respectful verb; お/ご nouns are unchanged', async () => {
+    const yomi = await look('お読みになった', 0)
+    expect([yomi.span, yomi.heads[0], yomi.reasons]).toEqual(['お読みになった', '読む', ['respectful', 'past']])
+    const kaeri = await look('お帰りになる', 0)
+    expect([kaeri.span, kaeri.heads[0], kaeri.reasons]).toEqual(['お帰りになる', '帰る', ['respectful']])
+    expect((await look('お世話になった', 0)).heads).toEqual(['お世話になる']) // a set phrase, not 世話
+    for (const [text, head] of [['お茶', 'お茶'], ['お帰り', 'お帰り'], ['お帰りなさい', 'お帰りなさい'], ['ご飯', 'ご飯']]) {
+      const r = await look(text, 0)
+      expect([r.span, r.heads[0]], text).toEqual([text, head])
+    }
+  })
+
+  it.each([
+    ['お兄ちゃん', 1, 'お兄ちゃん'],
+    ['お兄ちゃん', 2, 'お兄ちゃん'],
+    ['お手洗い', 1, 'お手洗い'],
+    ['お手洗い', 3, 'お手洗い'],
+  ])('compound lookback steps onto a split お/ご prefix: %s @%i → %s', async (text, at, span) => {
+    const r = await look(text, at)
+    expect([r.span, r.heads[0]]).toEqual([span, span])
   })
 
   it.each([

@@ -123,8 +123,8 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     pathImpl = (sentence) =>
       sentence === '𠮟られた。'
         ? [
-            { start_pos: 1, surface_form: '𠮟ら' },
-            { start_pos: 3, surface_form: 'れ' },
+            { start_pos: 1, surface_form: '𠮟' }, // the real kuromoji tokens: 𠮟 is an unknown word
+            { start_pos: 2, surface_form: 'られ' },
             { start_pos: 4, surface_form: 'た' },
             { start_pos: 5, surface_form: '。' },
           ]
@@ -132,8 +132,8 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     const { ensureSegmenter, tokenSpans } = await loadModule()
     const tok = await ensureSegmenter()
     expect(tokenSpans(tok, '𠮟られた。彼')).toEqual([
-      { start: 0, end: 3 },
-      { start: 3, end: 4 },
+      { start: 0, end: 2 },
+      { start: 2, end: 4 },
       { start: 4, end: 5 },
       { start: 5, end: 6 },
       { start: 6, end: 7 },

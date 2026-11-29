@@ -26,6 +26,9 @@ const TABLE: [string, DictEntry[], string, string, boolean][] = [
   ['猫の目', [e('猫の目', { phrase: true })], '', 'は', false], // exp + n only
   ['猫', [e('猫')], '', 'が', true],
   ['猫', [e('猫')], '黒', 'が', false], // single kanji glued to a kanji
+  ['年', [e('年')], '3', 'に', false], // a counter on a number (2023年), as after 三
+  ['年', [e('年')], '３', 'に', false],
+  ['円', [e('円')], '0', 'の', false],
   ['決心', [e('決心')], 'を', 'し', true],
   ['その', [kana('その', true)], '', '本', false], // adj-pn
   ['この', [kana('この', true)], '', '本', false],

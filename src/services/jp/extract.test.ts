@@ -639,6 +639,27 @@ describe('rubyReadings', () => {
     ])
   })
 
+  it('reads pretty-printed ruby: indentation neither ends the run nor hides the <rt>', () => {
+    // 彼は<ruby>⏎ <rb>漢</rb>⏎ <rt>かん</rt>⏎</ruby><ruby>⏎ <rb>字</rb>⏎ <rt>じ</rt>⏎</ruby>
+    const p = el('P')
+    const lead = textNode('彼は', p, 0)
+    const nodes: any[] = [lead]
+    for (const [i, [base, reading]] of [['漢', 'かん'], ['字', 'じ']].entries()) {
+      const ruby = el('RUBY', p)
+      const rb: any = { ...el('RB', ruby), nodeName: 'RB' }
+      const rt: any = { ...el('RT', ruby), nodeName: 'RT', textContent: reading }
+      const gap = (): any => ({ ...textNode('\n ', ruby, 999), nodeName: '#text' })
+      const [g1, g2, g3] = [gap(), gap(), gap()]
+      const b = textNode(base, rb, 32 + i * 16)
+      ;[g1.nextSibling, rb.nextSibling, g2.nextSibling, rt.nextSibling] = [rb, g2, rt, g3]
+      nodes.push(g1, b, g2, textNode(reading, rt, 999), g3)
+    }
+    const [x, y] = center(lead, 0)
+    const res = extractTextAt(makeDoc(nodes, () => ({ node: lead, offset: 0 })), x, y)!
+    expect(res.text).toBe('彼は漢字')
+    expect(rubyReadings(res.positions).map((r) => r.rt)).toEqual(['かん', 'じ'])
+  })
+
   it('tolerates <rb>', () => {
     const [rb, rt] = siblings('RUBY', ['RB', ''], ['RT', 'つき'])
     const base = { nodeName: '#text', parentElement: { tagName: 'rb' }, nextSibling: null }

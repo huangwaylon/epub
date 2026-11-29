@@ -178,9 +178,13 @@ function leadingRun(cells: CharPosition[], max: number): CharPosition[] {
   return cells.slice(0, i)
 }
 
+const blank = (n: Node): boolean => n.nodeType === Node.TEXT_NODE && !/\S/.test((n as Text).data)
+/** Pretty-printed markup's indentation inside a <ruby> (<ruby>⏎ <rb>漢</rb>⏎ <rt>…) is not text. */
+const rubyGap = (n: Node): boolean => /^(?:RUBY|RB|RTC)$/.test(n.parentElement?.tagName.toUpperCase() ?? '') && blank(n)
+
 function textWalker(doc: Document, root: Node = doc.body): TreeWalker {
   return doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (isInRuby(n) || englishAncestor(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => (isInRuby(n) || rubyGap(n) || englishAncestor(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   })
 }
 
@@ -352,9 +356,10 @@ export function rubyReadings(positions: CharPosition[]): RubySpan[] {
   for (let i = 0, end = 0; i < positions.length; i = end) {
     const node = positions[i].node
     for (end = i + 1; positions[end]?.node === node; ) end++
-    // The base's <rt> is the next sibling in its <ruby> (or of its <rb>), past any <rp>.
+    // The base's <rt> is the next sibling in its <ruby> (or of its <rb>), past any <rp> and
+    // whitespace.
     let s: Node | null = node.parentElement?.tagName.toUpperCase() === 'RB' ? node.parentElement : node
-    while ((s = s!.nextSibling) && s.nodeName.toUpperCase() === 'RP');
+    while ((s = s!.nextSibling) && (s.nodeName.toUpperCase() === 'RP' || blank(s)));
     if (s?.nodeName.toUpperCase() === 'RT' && s.textContent) out.push({ start: i, end, rt: s.textContent })
   }
   return out
