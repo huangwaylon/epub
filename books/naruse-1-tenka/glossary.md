@@ -57,9 +57,8 @@ Minor: Shimazaki's mother (Yokohama, blunt, M-1 fan: "Akari-chan's hilarious"); 
 ## Tone, voice, pitfalls
 The comedy is deadpan: absurd plans stated flatly, noticed by a dry observer, with warmth underneath (grandmother's death in ch1, Takuro in ch3, the parting in ch6). Don't add exclamation, explanation, or jokes; keep understatement ("Naruse is always strange"). Each narrator has a distinct register: Shimazaki quick and ironic; Keita middle-aged and rueful; Kaede prickly and anxious; Nishiura bashful and romantic; ch6 third-person with Naruse's literalism leaking into the narration (exact seconds, measured detergent).
 
-Draft spot-check (40+ units across the trilogy) — systematic errors:
-1. **Misalignment**: a unit's draft belongs to a neighbouring unit (frequent in books 2–3). Translate from `ja` only.
-2. **Untranslated/garbage**: Japanese copied as draft (ch3 #222 「ぜひ頼むよ！」, #302).
-3. **Punctuation**: dialogue with no quotes (ch4–6 throughout), single quotes for dialogue (ch2), 「」 left in, curly ’ “.
-4. **Names**: Western order ("Kaede Onuki," "Akari Naruse"); ぬっきー as "Nuki"; 稲枝氏 → "Mr. Inae" (use "Inae-shi").
-5. **Naruse's voice inflated to archaic**: まずは三階に上がろう → "First, let us proceed to the third floor"; 会えなくなるわけではないし… → "It is not as if we shall never see each other again…" Use plain stiff English: "First, let's go up to the third floor." Also meaning slips: コーンフレークらしきもの → "something that sounds like cornflakes" (it is "something that seems to be cornflakes"); padding such as "What about you, Keita? What are you doing?"
+Pitfalls (all three books):
+1. **Alignment**: translate each unit from its own `ja`; never borrow from a neighbour.
+2. **Punctuation**: every line of dialogue in "…"; no 「」, single quotes for dialogue, or curly quotes.
+3. **Names**: Japanese order ("Onuki Kaede", "Naruse Akari"); ぬっきー → "Nukki"; 稲枝氏 → "Inae-shi".
+4. **Naruse's voice is plain and stiff, not archaic**: まずは三階に上がろう → "First, let's go up to the third floor," not "let us proceed". Watch meaning (コーンフレークらしきもの → "something that seems to be cornflakes") and add no padding.

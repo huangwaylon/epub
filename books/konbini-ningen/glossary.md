@@ -130,16 +130,13 @@ The Pledge, fixed wording: "We pledge to provide the best service to our custome
 | スイカ | Suica |
 | 表参道 | Omotesando |
 
-## 4. Tone notes and pitfalls in the drafts
+## 4. Tone notes and pitfalls
 
-Spot-checked about 45 drafts against the Japanese. Across all 1,238 drafts, 147 contain 「」 or Japanese characters, and 145 have bare "Shiraha" against 71 with "Shiraha-san". The drafts are unreliable, so retranslate from the `ja` and do not patch the draft.
-
-Systematic errors:
-1. **Quote marks.** 「」 are left in the English, sometimes one per sentence. Curly quotes are mixed with straight ones. Single dialogue lines are split into several single-quoted fragments. Examples: 1214 `「I realized it. 「More than a human…`; 1082 `「I heard!」 Good for you!」`; 270 `'Ah, today you are with the new person, Shiraha.' 'He trained…'`.
-2. **Honorifics.** -san is dropped, and "Mr."/"Ms." appear in 53 units: 688 "Mr. Shiraha", 684 "Ms. Furukura", 139 "Mr. Dat". Tuan's name is misspelled as "Thuan-kun" (961).
-3. **Additions and misalignment.** 184 and 312 append "We chanted." 961 carries a sentence from unit 419 ("There was a queue at the register…"). 706 inserts a stray "Someone said."
-4. **Register flattened.** Dialogue has no contractions and is stiffly formal ("It is like a religion." for 宗教みたいっすね at 321). Shiraha's rudeness, the manager's slang, Sugawara's bounce and Tuan's non-native speech (964, rendered as fluent English) are all lost.
-5. **Wrong or unfixed terms.** 889 and 893 use "Karaage-kun sticks". 店員 alternates between clerk, employee and worker. 底辺 varies between "bottom-feeders" and "the dregs", which breaks Keiko's count of four uses.
-6. **Literalisms and garbles.** 609 "people who are not upright are processed"; 1217 "a convenience store clerk animal" (should be "an animal called a convenience store worker"). There is also tense drift inside a unit (3: "I react… there was a man").
+1. **Quote marks.** No 「」 in the English; straight ASCII quotes only; one dialogue line stays one quoted line, not several single-quoted fragments.
+2. **Honorifics.** Keep -san ("Shiraha-san", "Furukura-san"); never "Mr."/"Ms.". Tuan, not "Thuan".
+3. **Alignment.** Each unit carries only its own sentences; add nothing ("We chanted.", "Someone said.").
+4. **Register.** Dialogue uses contractions (宗教みたいっすね → "Kinda like a religion, huh."). Keep Shiraha's rudeness, the manager's slang, Sugawara's bounce and Tuan's non-native speech.
+5. **Fixed terms.** One rendering per term (§2/§3): 店員, 底辺 (Keiko counts its four uses).
+6. **No literalisms.** "an animal called a convenience store worker", not "a convenience store clerk animal"; no tense drift inside a unit.
 
 Also: do not soften the sexual and violent language (the shovel, "rape", "erection", "uterus", "mating"). Let the deadpan comedy come through literal wording, never through added commentary.

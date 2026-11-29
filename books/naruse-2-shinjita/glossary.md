@@ -54,9 +54,9 @@ Recurring from book 1: 吉嶺マサル Yoshimine Masaru (festival chair), 稲枝
 ## Tone, voice, pitfalls
 Each chapter is an outsider slowly realizing Naruse is on their side. Humor is deadpan and situational; sentiment is understated (father's fear of the empty house, Mirai's tears, Shimazaki's jealousy). Keep narrators distinct: child plainness (ch1), fond dad bathos (ch2), Kotomi's pedantic self-mockery (ch3), Karen's breezy slang and hidden hurt (ch4–5), Shimazaki's wry warmth (ch6–7). Kansai lines (Mikiko, strangers, grannies) → colloquial English, no fake accent.
 
-Drafts exist only for ch1, 4–7 (none for ch2–3). Systematic errors found in spot-checks:
-1. **Misalignment** (common): ch1 #302 「わたしでよければ話聞くけど」 has the draft of a later unit ("Shimazaki-san let out a reluctant 'Ehhh?'…"); ch7 #349, #416, #418 shifted by one or more units; ch7 #482 merges two units.
-2. **Punctuation**: 「」 kept in English (ch1, ch4 throughout); dialogue without quotes.
-3. **Honorific drift**: 篠原さん → "Ms. Shinohara," 吉嶺マサルさん → "Mr. Yoshimine Masaru"; use "Shinohara-san," "Yoshimine-san."
-4. **Western name order**: "Akari Naruse" in the Jan 1 message; use "Naruse Akari."
-5. **Register**: Naruse softened into chatty English or inflated into archaic; small meaning drifts ("that would lose Akari's trust" for あかりの信用を失う → "we'd lose Akari's trust").
+Pitfalls:
+1. **Alignment**: each unit translates its own `ja` only; never merge or shift units.
+2. **Punctuation**: dialogue in "…"; no 「」.
+3. **Honorifics**: 篠原さん → "Shinohara-san", 吉嶺マサルさん → "Yoshimine-san", never "Ms."/"Mr.".
+4. **Name order**: "Naruse Akari", never "Akari Naruse".
+5. **Register**: Naruse neither chatty nor archaic; watch small meaning drifts (あかりの信用を失う → "we'd lose Akari's trust").

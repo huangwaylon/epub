@@ -56,9 +56,8 @@ Recurring: 城山 Shiroyama (YouTuber, Engineering, "Shiroyama-kun" to Shimazaki
 ## Tone, voice, pitfalls
 Book 3 widens Naruse's orbit into a found family that converges at Otsu harbor. Keep the deadpan (Naruse petting every part of the bronze ox), the teasing romance (Nishiura), and the quiet grief and pride (Mikiko, Shimazaki's "I'll live to two hundred too"). Voices must stay distinct: Sakura flat and wounded; Umetani pompous pastiche; Nonoka hyper streamer slang; Mikiko sparse Kansai; Nishiura bashful; Shimazaki wry.
 
-Draft spot-check — systematic errors:
-1. **Garbage**: ch7–8 drafts are literally "[object Object]" (~400 units): no usable draft.
-2. **Misalignment**: ch6 #297 (ramen narration) → "It's delicious."; #333, #336, #368 each carry a neighbouring unit.
-3. **Misread names**: 早田 "Hayada" (34×; → Hayata), 梅谷 "Umeyani" (→ Umetani), 大曽根 "Ozone" (→ Osone).
-4. **Honorific drift**: 大曽根氏 → "Mr. Ozone"; 氏 alternately "Mr." and "-shi" (use "-shi"); 「」 left in English (ch4); curly quotes; titles in quotes ('Tower of the Sun').
-5. **Additions/paraphrase**: ch5 #175 adds "leave the stream for me"; スリの銀次 → "the 'Silver thief'."
+Pitfalls:
+1. **Alignment**: each unit translates its own `ja` only.
+2. **Names**: 早田 Hayata, 梅谷 Umetani, 大曽根 Osone.
+3. **Honorifics and punctuation**: 氏 is always "-shi" (大曽根氏 → "Osone-shi"); no 「」 or curly quotes; titles plain, not quoted (Tower of the Sun).
+4. **No additions or paraphrase**: スリの銀次 → "Ginji the Pickpocket", not "the 'Silver thief'".

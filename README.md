@@ -22,7 +22,7 @@ Fully client-side; no backend.
   definition card (its Translation disclosure).
 - 📚 **Included books**: six Japanese novels as optional downloads
   ([docs/translation.md](docs/translation.md)).
-- 🎨 Light / Sepia / Dark themes, typeface, size, spacing and margins.
+- 🎨 Auto / Light / Sepia / Dark themes, typeface, size, spacing and margins.
 
 ## Develop
 ```sh

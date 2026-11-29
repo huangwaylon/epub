@@ -71,10 +71,10 @@ Hepburn, no macrons. Sydney chapters: dialogue between Australians, and Mary/Mak
 
 Tone: gentle, warm, lightly comic; each voice distinct (Wataru's shy wonder, Asami's executive brusqueness, Yasuko's scolding, Misako's chatty grace, the ch. 8 bedtime-story voice). Many one-line paragraphs; keep them short. Onomatopoeia (ぱぱぱっと, ふにゃり) → an English verb or adverb, never romanized. Don't sweeten endings or explain coincidences.
 
-Draft spot-check (~45 units across all chapters). Systematic errors:
+Pitfalls:
 
-1. **Misalignment, merging, and pulling from neighbours.** Ch. 5 units 75–92 are shifted: 75 contains 76–77; 79's draft is "The man answered leisurely." (unit 80); 92's is unit 96. Ch. 4 unit 70 adds "I muttered in a small voice" from 71. Re-translate every unit from its own `ja`.
-2. **Padding and paraphrase.** Ch. 1 unit 26 「ホットね」 → "One hot coffee, coming right up." (just "Hot, huh."); 29 expands the Master's line into "to be the Master of my own little café, brewing coffee for my customers"; 44 adds "I've had my fill of this one."
-3. **Outright mistranslation.** Ch. 4 unit 90 打撲ですんだ → "it was just a mistake" (it's "only a bruise"). Ch. 11 unit 7 「メアリーにも見せたいわ！」 → "I want to show them to Mary too!" (Mako is speaking to Mary: "I want to show you, Mary!").
-4. **Inconsistent names and honorifics.** "Ms. Eri" (should be "Eri-sensei"), "Tak-kun" vs "Takkun", "Teacher, I have a question" (Cindy to Grace: "Miss Grace"), "the Something Four".
-5. **Calques that read as Japanese.** Ch. 6 unit 26 "romance-grey hair"; ch. 10 unit 22 "Atsuko's dream will surely come true" (Grace speaking *to* Atsuko: "Your dream will come true, Atsuko"); ch. 10 unit 106 "you really are loved by dogs". Ch. 6 unit 17 renders ベゲミテ as "Vegemite?", losing the misreading.
+1. **Alignment.** Each unit translates its own `ja` only; never merge or pull from neighbours.
+2. **No padding or paraphrase.** 「ホットね」 → "Hot, huh.", not "One hot coffee, coming right up."
+3. **Who is speaking to whom.** 「メアリーにも見せたいわ！」 (Mako to Mary) → "I want to show you, Mary!"; Grace to Atsuko → "Your dream will come true, Atsuko". 打撲ですんだ → "only a bruise".
+4. **Names and honorifics.** "Eri-sensei" (not "Ms. Eri"), "Takkun", Cindy calls Grace "Miss Grace".
+5. **No calques.** ロマンスグレー → "distinguished silver-haired", not "romance-grey"; avoid "you really are loved by dogs". Keep misreadings visible (ベゲミテ → "Veg-eh-mee-teh?", not "Vegemite?").

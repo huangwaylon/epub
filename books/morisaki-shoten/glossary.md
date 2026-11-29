@@ -86,38 +86,9 @@ Quoted passages (fixed renderings):
 
 Tone: gentle and comic, with warmth that is never syrupy. Takako undercuts herself with deadpan asides ("Who on earth could be so mean? Me, of course."). Her similes are deliberately absurd; keep them without explaining. Examples: the monk's bell ringing in her head (22, 26, recurring), tears as oil, a frog falling from the sky, the sun glaring like a teenage boy. Satoru's and Momoko's speeches are earnest; do not ironize them. Keep repeated words repeated. 〝そこそこ〟 → "so-so" four times. ずるい → "unfair" throughout part0003 (620–648). 逃げるな (596) → "Don't run away"; Takako quotes it back at 665, so the English must match. Render onomatopoeia as verbs, not transliterations. Japanese present-tense narration (historical present) → English past.
 
-Drafts exist only for part0001. 185 of 719 are empty; part0003 has none. About 40 were spot-checked. Use drafts only as a starting point.
+Pitfalls:
 
-1. **Truncation (most common).** The draft stops after the first sentence or two, and later dialogue, including the key quotes, is dropped.
-   - 44 loses 「じゃあ、また」.
-   - 73 loses 「貴子ちゃんなら大歓迎さ」.
-   - 99 loses the schoolgirl-uniform joke.
-   - 327 ends before the Santoka line.
-   - 542 drops the boat quote.
-   - 504 drops 「君は僕にとっての天使だ」.
-   - Also 130, 171, 235, 575, 591, 656.
-2. **Dropped openings or dialogue, leaving only narration.**
-   - 113 omits 「六千冊！」.
-   - 434 omits 「いま、かけてるよ……」, the punchline.
-   - 17 omits んん？.
-   - 514 drops its first sentence.
-   - 517 drops 頑強な自分の檻の中に立てこもるのはやめにしよう.
-   - 532 drops its opening question.
-3. **Mistranslation and tense errors.**
-   - 504 「親戚のおっちゃん」 → "some relative of an uncle" (should be "just some uncle you barely know").
-   - 697 「とても心配なんだ」 → "I was very worried" (it is present).
-   - 109 しっとり → "moist" (Satoru means "mellow, like a morning after rain").
-   - 64 "Hit suddenly with the core of the issue" is too literal.
-   - Narration slips into present: 26, 136, 546.
-4. **Additions.**
-   - 718 adds "never wavering".
-   - 136 adds "again".
-5. **Style violations.**
-   - Western name order: "Saisei Muro", "Kafu Nagai", "Osamu Tezuka".
-   - "Jinbocho" should be Jimbocho.
-   - Titles in double quotes (347, 370).
-   - Stray space before punctuation: `"?" .` (10), `"Ah!" .` (145).
-   - "I thought. ." (224).
-   - Literal `\n` (49).
-   - "the master" vs "Master" varies.
-   - Voice flattening: Sabu-san's "Listen to me, young lady" (167) is invented. Satoru's soft rambling becomes neutral prose.
+1. **Completeness.** Translate every sentence of a unit, including later dialogue and the key quotes (「君は僕にとっての天使だ」, 「いま、かけてるよ……」, the punchline); never stop after the first sentence or keep only the narration.
+2. **Meaning and tense.** 「親戚のおっちゃん」 → "just some uncle you barely know"; 「とても心配なんだ」 is present ("I'm very worried"); しっとり (Satoru) → "mellow, like a morning after rain". Narration stays in the past.
+3. **No additions** ("never wavering", "again").
+4. **Style.** Japanese name order (Muro Saisei, Nagai Kafu, Tezuka Osamu); Jimbocho; titles plain, not quoted; no stray spaces before punctuation, doubled periods or literal `\n`; "Master" consistently. Invent no lines (Sabu-san never says "Listen to me, young lady"); Satoru's soft rambling stays rambling, not neutral prose.
