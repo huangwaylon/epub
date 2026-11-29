@@ -18,6 +18,7 @@ const REASON_OVERRIDES: Record<string, string> = {
 }
 /** 10ten's l10n key as a label; a romaji suffix (tai, chau: ends a/i/o/u) gets a dash. */
 function reasonLabel(r: Reason): string {
+  if (r === COLLOQUIAL) return 'colloquial'
   const key = deinflectL10NKeys[r]?.slice('deinflect_'.length) ?? ''
   return REASON_OVERRIDES[key] ?? (/[aiou]$/.test(key) ? '-' : '') + key.replace(/_/g, ' ')
 }
@@ -36,7 +37,9 @@ const POS_LABELS: Record<string, string> = {
   'adj-no': 'の-adjective',
   'adj-t': 'たる-adjective',
   'adj-f': 'prenominal',
+  'adj-pn': 'pre-noun adjectival',
   v1: 'ichidan verb',
+  'v1-s': 'ichidan verb',
   vk: 'kuru verb',
   vs: 'する verb',
   'vs-i': 'する verb',
@@ -60,7 +63,8 @@ const POS_LABELS: Record<string, string> = {
   unc: 'unclassified',
 }
 
-function posLabel(code: string): string {
+/** A JMdict POS code as card text; unlisted verb/adjective subtypes fall back by prefix. */
+export function posLabel(code: string): string {
   if (POS_LABELS[code]) return POS_LABELS[code]
   if (code.startsWith('v5')) return 'godan verb'
   if (code.startsWith('adj')) return 'adjective'
@@ -239,20 +243,44 @@ function makeQueryCache(): (term: string) => Promise<any[]> {
   }
 }
 
-/** Deinflections, plus a re-deinflected ichidan masu stem: 言われ → 言われる → (passive) 言う. */
+/** A reason 10ten's deinflector lacks (outside its enum): a colloquial contraction, last in a chain. */
+const COLLOQUIAL = -1 as Reason
+
+/** Verb irrealis stems: a godan あ-row kana, an ichidan い/え-row kana or kanji, こ (来ない). */
+const IRREALIS = '[\\p{sc=Han}あかがさざただなはばぱまやらわいきぎしじちにひびぴみりえけげせぜてでねへべぺめれこ]'
+/** Colloquial endings 10ten doesn't deinflect, as [ending after its stem, standard form, the reason
+ *  a reading must carry]. Only after a stem in the same string (never a bare なきゃ, ちゃ or ねえ), and
+ *  only a deinflection through `need` is kept, so いいねえ (no verb いいる) stays いい + ねえ. */
+const COLLOQUIAL_ENDINGS: [RegExp, string, Reason][] = [
+  [new RegExp(`(${IRREALIS})(?:なきゃ|なくちゃ|なけりゃ|ねば)$`, 'u'), '$1なければ', Reason.Negative],
+  [new RegExp(`(${IRREALIS})ね[えぇ]$`, 'u'), '$1ない', Reason.Negative],
+  [/(.)んない$/u, '$1らない', Reason.Negative], // わかんない
+  // 〜ては / 〜では: the te-form; じゃ only after a voiced te-stem (読ん, 泳い), so 本じゃ stays the copula.
+  [/([^ん])ちゃ$/u, '$1て', Reason.Te],
+  [/([んい])じゃ$/u, '$1で', Reason.Te],
+]
+
+/** Deinflections, plus a re-deinflected ichidan masu stem: 言われ → 言われる → (passive) 言う, and a
+ *  colloquial contraction rewritten: 行かなきゃ → 行かなければ → 行く. */
 function candidatesFor(normalized: string): CandidateWord[] {
   const out = deinflect(normalized)
   const seen = new Set(out.map((c) => `${c.word}:${c.type}`))
+  const add = (words: CandidateWord[], extra: Reason, need?: Reason) => {
+    for (const w of words) {
+      if (!w.reasonChains.length || seen.has(`${w.word}:${w.type}`)) continue
+      const chains = need === undefined ? w.reasonChains : w.reasonChains.filter((c) => c.includes(need))
+      if (!chains.length) continue
+      seen.add(`${w.word}:${w.type}`)
+      out.push({ ...w, reasonChains: chains.map((c) => [...c, extra]) })
+    }
+  }
   for (const stem of [...out]) {
     const chains = stem.reasonChains
     if (!(stem.type & WordType.IchidanVerb) || chains.length !== 1 || chains[0].length !== 1) continue
-    if (chains[0][0] !== Reason.MasuStem) continue
-    for (const inner of deinflect(stem.word)) {
-      if (!inner.reasonChains.length || seen.has(`${inner.word}:${inner.type}`)) continue
-      seen.add(`${inner.word}:${inner.type}`)
-      out.push({ ...inner, reasonChains: inner.reasonChains.map((c) => [...c, Reason.MasuStem]) })
-    }
+    if (chains[0][0] === Reason.MasuStem) add(deinflect(stem.word), Reason.MasuStem)
   }
+  const rule = COLLOQUIAL_ENDINGS.find(([re]) => re.test(normalized))
+  if (rule) add(deinflect(normalized.replace(rule[0], rule[1])), COLLOQUIAL, rule[2])
   return out
 }
 
@@ -282,6 +310,8 @@ const PARTICLE = /^(?:[はがをにへもでとのやかよねなぞさわだた
  *  vowel (どうも|ー). */
 const FRAGMENT_START = /^[ぁぃぅぇぉゃゅょゎゕゖ]/
 const NUMERAL = /[〇一二三四五六七八九十百千万億]/
+const DIGIT = /[0-9０-９]/
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff
 const SMALL_KANA = 'ぁぃぅぇぉっゃゅょゎゕゖ'
 /** Old-style ruby has no small kana (ちよつと for ちょっと). */
 const foldSmallKana = (s: string) => s.replace(/[ぁぃぅぇぉっゃゅょゎゕゖ]/g, (c) => 'あいうえおつやゆよわかけ'[SMALL_KANA.indexOf(c)])
@@ -307,6 +337,7 @@ async function matchAt(
   for (let len = limit; len >= minLen; len--) {
     const pastToken = !!token && len > token.len
     if (pastToken && !token.ends.has(len)) continue
+    if (isHighSurrogate(window.charCodeAt(len - 1))) continue // never half of 𠮟
     if (groups.some((r) => r.start < len && len < r.end)) continue
     if (KANA_SWITCH.test(pastToken ? window.slice(token.len - 1, len) : window.slice(0, len))) continue
     const [normalized] = toNormalized(window.slice(0, len))
@@ -316,10 +347,20 @@ async function matchAt(
     const candidates = candidatesFor(normalized).filter(
       (c) => honorific || !c.reasonChains.length || !c.reasonChains.every((ch) => ch.includes(Reason.Respectful)),
     )
+    // The window's own お/ご makes it respectful (お|読み|に|なっ|た tapped on お → 読む, not 尾):
+    // a verb's お〜になる only (お世話になった is not 世話 + する + respectful).
+    if (/^[おご御].*にな/.test(normalized))
+      for (const c of candidatesFor(normalized.slice(1))) {
+        const chains = c.reasonChains.filter((ch) => ch[0] === Reason.Respectful)
+        if (chains.length) candidates.push({ ...c, reasonChains: chains })
+      }
     perLen.push({ len, candidates })
     for (const cand of candidates) void queryWords(cand.word)
   }
 
+  // IPADIC is EUC-JP, so an astral kanji (𠮟) is always an unknown word kuromoji never joins to its
+  // okurigana (𠮟|られ|た, where 叱られた is one token): its kanji entries may run past it.
+  const unknownKanji = token?.len === 2 && /^\p{sc=Han}$/u.test(window.slice(0, 2))
   // The tapped token's own entries (kana only: they gate stretching it into kana).
   const tokenWords = token && /^[ぁ-ゟ]+$/.test(window.slice(0, token.len)) ? await queryWords(window.slice(0, token.len)) : []
   let held: LookupResult | null = null
@@ -334,6 +375,7 @@ async function matchAt(
     const particleToken = kanaRun && tokenWords.some((w) => hasPos(matchedSenses(w), ['prt']))
     const lastEnd = pastToken ? Math.max(token.len, ...[...token.ends].filter((e) => e < len)) : 0
     const span: SpanFacts = {
+      unknownKanji,
       kanaRun,
       kanaExtension,
       // From a one-kana token: a particle (の|か, not だ|の), or the お/ご prefix.
@@ -376,8 +418,8 @@ async function matchAt(
         // A dialect parse is a rare reading (うっとり, not 打つ's Kansai continuous).
         const common = !isRare(w) && !isDialect(cand)
         // Attaches to the word before: grammar (ます), a suffix as written (さん; not 法 for ほう), or
-        // a counter to a numeral (三十|歳 read さい).
-        const affix = NUMERAL.test(ctx.prev) ? ['suf', 'n-suf', 'ctr'] : ['suf', 'n-suf']
+        // a counter to a number (三十|歳, ２５|歳 read さい).
+        const affix = NUMERAL.test(ctx.prev) || DIGIT.test(ctx.prev) ? ['suf', 'n-suf', 'ctr'] : ['suf', 'n-suf']
         const attach = ctx.glued && (hasPos(senses, GRAMMATICAL) || (hasPos(senses, affix) && (!!kHit || entry.kanaOnly)))
         ranked.push({
           entry,
@@ -434,6 +476,8 @@ async function matchAt(
 }
 
 interface SpanFacts {
+  /** The tapped token is one astral kanji (𠮟): kuromoji's segmentation says nothing past it. */
+  unknownKanji: boolean
   /** The tapped token is one hiragana and the rest of the span is hiragana. */
   kanaRun: boolean
   kanaExtension: boolean
@@ -452,6 +496,7 @@ interface SpanFacts {
  * (きょう|だい → 兄弟; not から|だ → 体). From a one-hiragana token: only kana verbs, 来る or a
  * common ichidan verb on that one-kana stem (し|た, み|た → 見る; not と|じん), common functional
  * words from a particle (の|か; not て|き, だ|の, た|の), and お/ご + a tagged reading (お|とうと).
+ * From an astral kanji: any kanji spelling (𠮟|られ|た → 𠮟る, an untagged usually-kana spelling).
  */
 function canStretch(
   entry: DictEntry,
@@ -462,8 +507,9 @@ function canStretch(
   asWritten: boolean,
   kanaWord: boolean,
   kanjiHit: boolean,
-  { kanaRun, kanaExtension, particleToken, prefix, stemTail, kanaSpelling }: SpanFacts,
+  { unknownKanji, kanaRun, kanaExtension, particleToken, prefix, stemTail, kanaSpelling }: SpanFacts,
 ): boolean {
+  if (unknownKanji && kanjiHit && !isDialect(cand)) return true
   if (cand.reasonChains.length) {
     if (kanaRun) {
       if (cand.reasonChains.every((c) => c.length === 1 && c[0] === Reason.MasuStem)) return false
@@ -610,8 +656,6 @@ export interface LookupReply {
   ready: boolean
 }
 
-const DIGIT = /[0-9０-９]/
-
 /**
  * The word containing `text[tapOffset]` (`ruby`: the furigana in `text`). Matches from the
  * kuromoji token under the tap, or from an earlier token of a kanji/katakana run when the
@@ -636,6 +680,7 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
   const probe = (s: number, minLen: number, bounds?: TokenBounds, prevToken = '') => {
     // Never mid-number: IPADIC splits ２|３|日, and JMdict's ３日 would answer a tap in 23日.
     if (s > 0 && DIGIT.test(text[s - 1]) && DIGIT.test(text[s])) return Promise.resolve(null)
+    if (s > 0 && isHighSurrogate(text.charCodeAt(s - 1))) return Promise.resolve(null) // nor mid-glyph
     const glued = s > 0 && (!HIRAGANA.test(text[s - 1]) || HIRAGANA.test(text[s]))
     const rebased = ruby.map((r) => ({ ...r, start: r.start - s, end: r.end - s }))
     const ctx = { glued, prev: text[s - 1] ?? '', afterParticle: PARTICLE.test(prevToken), ruby: rebased }
@@ -652,13 +697,14 @@ export async function resolveLookup(text: string, tapOffset: number, ruby: RubyS
     const { start, end } = token
     const ends = new Set([...token.ends].filter((e) => !FRAGMENT_START.test(text[start + e] ?? '')))
     const probes = [probe(start, tapOffset - start + 1, { len: end - start, ends }, text.slice(token.before[0] ?? start, start))]
-    // Back through kanji/katakana; from a hiragana non-particle token also through hiragana up
-    // to a particle (ひとり|ぼっ|ち).
+    // Back through kanji/katakana, and one step onto an お/ご prefix token (お|兄ちゃん); from a
+    // hiragana non-particle token also through hiragana up to a particle (ひとり|ぼっ|ち).
     const throughKana = kanaToken && !PARTICLE.test(text.slice(start, end))
     for (const [i, s] of token.before.entries()) {
       const next = token.before[i - 1] ?? start
       const between = text.slice(s, start)
-      if (end - s > MAX_WINDOW || (HIRAGANA.test(between) && !(throughKana && kana(between) && !PARTICLE.test(text.slice(s, next))))) break
+      const prefix = i === 0 && /^[おご]$/.test(between)
+      if (end - s > MAX_WINDOW || (HIRAGANA.test(between) && !prefix && !(throughKana && kana(between) && !PARTICLE.test(text.slice(s, next))))) break
       if (afterNumeral(s)) continue
       const len = end - s
       probes.push(probe(s, len, { len: next - s, ends: new Set([len, ...[...ends].map((e) => e + start - s)]) }))

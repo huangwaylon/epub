@@ -14,6 +14,9 @@ export interface DictStatus {
   warming: boolean
   /** A permanent failure, or — while `updating` — the transient retry message. */
   error?: string
+  /** While retrying: the wait is for the network (OfflineError), not a scheduled retry that
+   *  `downloadDictionary` can force. */
+  offline?: boolean
 }
 
 const status: DictStatus = { state: 'init', updating: false, progress: 0, warming: false }
@@ -112,8 +115,10 @@ function retryMessage(error: Error, nextRetry?: Date): string {
   return secs ? `Connection problem — retrying in ${secs}s…` : 'Connection problem — retrying…'
 }
 
-/** Download (or resume / update) JMdict. One shared download: jpdict-idb ignores an overlapping
- *  `updateWithRetry`. A call during a queued retry runs it now; only permanent failures reject. */
+/** Download (or resume) JMdict; a no-op once installed (so "Try again" after a failed open can't
+ *  start an update, which offline would gate every lookup). One shared download: jpdict-idb
+ *  ignores an overlapping `updateWithRetry`. A call during a queued retry runs it now; only
+ *  permanent failures reject. */
 export function downloadDictionary(lang = 'en'): Promise<void> {
   if (download) {
     if (retrying && db) start(db, lang, true)
@@ -134,7 +139,7 @@ export function downloadDictionary(lang = 'en'): Promise<void> {
   }
   download = p
   getDb().then(
-    (d) => start(d, lang, false, settle),
+    (d) => (wordsState(d) === 'ok' ? settle() : start(d, lang, false, settle)),
     (err) => {
       setStatus({ error: err instanceof Error ? err.message : String(err) })
       settle(err ?? new Error('Dictionary database unavailable'))
@@ -169,7 +174,7 @@ function start(d: JpdictIdb, lang: string, updateNow: boolean, settle?: (err?: u
         }
         if (isTransient(error, nextRetry)) {
           retrying = true
-          setStatus({ updating: true, error: retryMessage(error, nextRetry) })
+          setStatus({ updating: true, error: retryMessage(error, nextRetry), offline: error.name === 'OfflineError' })
           return
         }
         retrying = false

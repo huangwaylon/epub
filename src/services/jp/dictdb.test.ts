@@ -83,6 +83,7 @@ describe('downloadDictionary', () => {
     expect(settled).toBe(false)
     expect(phase()).toBe('retrying')
     expect(store.dict.error).toMatch(/offline/i)
+    expect(store.dict.offline).toBe(true) // nothing to force: no 'Retry now'
 
     // Back online: jpdict-idb re-runs the update itself; progress clears the message.
     fakeDb.words.updateState = { type: 'updating', totalProgress: 0.5 }
@@ -105,11 +106,36 @@ describe('downloadDictionary', () => {
     fakeDb.listener!() // jpdict-idb reports idle between attempts
     expect(phase()).toBe('retrying')
     expect(store.dict.updating).toBe(true)
+    expect(store.dict.offline).toBe(false) // a scheduled retry 'Retry now' can force
 
     expect(downloadDictionary()).toBe(p)
     expect(updateCalls.length).toBe(2)
     expect(updateCalls[1].updateNow).toBe(true)
     expect(updateCalls[1].onUpdateComplete).toBe(updateCalls[0].onUpdateComplete) // same settle path
+  })
+
+  it('is a no-op once installed, so "Try again" offline starts no update that gates lookups', async () => {
+    const { downloadDictionary } = await fresh()
+    vi.stubGlobal('navigator', { onLine: false })
+    fakeDb.words.state = 'ok'
+    await downloadDictionary()
+    expect(updateCalls.length).toBe(0)
+    expect(store.dict).toMatchObject({ state: 'ok', updating: false })
+    expect(phase()).toBe('ready')
+  })
+
+  it("'Try again' after a failed open re-opens; an installed dictionary is ready without a download", async () => {
+    const { getDb, downloadDictionary } = await fresh()
+    fakeDb.ready = Promise.reject(new Error('IDB blocked'))
+    fakeDb.ready.catch(() => {})
+    await expect(getDb()).rejects.toThrow('IDB blocked')
+    expect(phase()).toBe('unavailable')
+
+    fakeDb.ready = Promise.resolve()
+    fakeDb.words.state = 'ok'
+    await downloadDictionary()
+    expect(updateCalls.length).toBe(0)
+    expect(phase()).toBe('ready')
   })
 
   it('rejects on a permanent failure and lets a later call start afresh', async () => {

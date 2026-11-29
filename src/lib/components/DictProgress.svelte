@@ -28,7 +28,8 @@
     <button class="btn btn-primary dl-btn" onclick={download}>{compact ? 'Download dictionary' : 'Download'}</button>
   {:else if phase === 'unavailable'}
     <button class="btn btn-tinted dl-btn" onclick={download}>Try again</button>
-  {:else if phase === 'retrying'}
+  {:else if phase === 'retrying' && !dict.offline}
+    <!-- Forces a scheduled retry; offline, jpdict-idb resumes on reconnect by itself. -->
     <button class="btn btn-tinted" onclick={download}>Retry now</button>
   {/if}
 </div>
