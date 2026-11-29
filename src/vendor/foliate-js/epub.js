@@ -129,7 +129,10 @@ export const inertType = type => !type || /html|xml|svg|xsl/i.test(type) ? 'text
 const CONTENT_CSP = "script-src 'none'; object-src 'none'; frame-src 'none'; "
     + "default-src blob: data:; img-src blob: data:; font-src blob: data:; "
     + "media-src blob: data:; style-src blob: data: 'unsafe-inline'"
-// an `xml-stylesheet` instruction's data names exactly one type, and it is CSS
+// an `xml-stylesheet` instruction's data names exactly one type, and it is CSS. Keep the
+// "exactly one": it also defeats a `type='text/css'` hidden in the href beside a real XSL
+// type. A PI whose only `type` sits inside the href is kept, which is safe: WebKit treats a
+// missing type as CSS, never XSLT.
 export const isCssStylesheetPI = data => {
     const types = [...String(data ?? '').matchAll(/(?:^|\s)type\s*=\s*(["'])(.*?)\1/g)]
     return types.length === 1 && types[0][2].toLowerCase() === 'text/css'
@@ -930,7 +933,9 @@ class Loader {
             for (const el of doc.querySelectorAll('[style]'))
                 el.setAttribute('style',
                     await this.replaceCSS(el.getAttribute('style'), href, parents))
-            // TSUZURI PATCH (13): a spine SVG comes back wrapped in XHTML; `null` is inert
+            // TSUZURI PATCH (13): a spine SVG comes back wrapped in XHTML; `null` is inert.
+            // Known gap: the blob is cached per href, so an SVG first loaded as a resource
+            // (<img> in an earlier page) is reused unwrapped if it is also a spine item.
             const safe = sandboxContent(doc, item.mediaType, !parents.length)
             if (!safe) return this.createURL(href, str, 'text/plain', parent)
             const result = new XMLSerializer().serializeToString(safe)
