@@ -14,7 +14,7 @@ Fully client-side; no backend.
 - 🇯🇵 **Tap-to-define**, 10ten-style: tap any character of a word and the whole word is
   looked up offline. **kuromoji** (IPADIC) finds word boundaries; JMdict
   (`@birchill/jpdict-idb`) and 10ten's deinflection supply the entry (reading, pitch accent,
-  part of speech, conjugation). Furigana never enters the lookup.
+  part of speech, conjugation). Furigana never enters the searched text (it only guides ranking).
 - 🖍 **Highlights & bookmarks**, CFI-anchored so they survive reflow; looked-up words are
   saved yellow automatically, one per headword (grammar words skipped), undoable.
 - 🇬🇧 **English alongside the Japanese**: bundled books carry a paragraph-aligned

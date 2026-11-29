@@ -53,7 +53,7 @@ bytes, IndexedDB fallback) + **IndexedDB** via `idb`. Those four are the only ru
 UI (src/lib/**, Svelte) → stores (src/stores/*.svelte.ts) → services (src/services/**,
 framework-agnostic) → vendored engines (src/vendor/foliate-js)
 ```
-UI may call services directly; services never import stores or Svelte. One exception: the
+UI may call services directly; services never import stores or Svelte. One upward import: the
 `nav` store owns the lazy Reader chunk (`loadReader`).
 - **Entry:** `src/main.ts` mounts immediately (no IndexedDB await). An inline script in
   `index.html` sets `data-theme` from a localStorage mirror (`tsuzuri:settings`) before
@@ -147,8 +147,8 @@ npm run build    # production build → dist/ (base /epub/)
   handle rotation); `applyLayout` writes only changed attributes. A writing-mode change
   rebuilds the controller in place (`bookDir` mirrored to `book.dir`). calibre's
   `class="vrtl"` is the only metadata marker that forces 縦書き (`#applyIntendedWritingMode`).
-- **English:** `hasEnglish` from the package's `tsuzuri:translation` meta at open (no spine
-  scan). Show / hide all re-anchors on the character sampled at the centre (`keepPage`); a card
+- **English:** `hasEnglish` from the `tsuzuri:translation` meta (package at open, or a loaded
+  section; no spine scan). Show / hide all re-anchors on the character sampled at the centre (`keepPage`); a card
   reads its unit's English as text (no page change). Extraction and CFIs ignore English;
   selections clamp out of it; highlights skip it (patch 11). Contract: [translation.md](docs/translation.md).
 - **iOS viewport:** a cold Home Screen launch reports a layout viewport short by the
