@@ -68,7 +68,9 @@ export function tokenSpans(tok: LatticeTokenizer, text: string): TokenSpan[] {
     const sentence = cut < 0 ? tail : tail.slice(0, cut + 1)
     tail = cut < 0 ? '' : tail.slice(cut + 1)
     const path = tok.viterbi_searcher.search(tok.getLattice(sentence))
-    // Code-point index → UTF-16 offset (they differ after an astral character).
+    // Code-point index → UTF-16 offset (they differ after an astral character). Kuromoji itself
+    // truncates consecutive unknown astral characters (𠮟𠮟られた → '𠮟𠮟'@1, 'た'@5), leaving a gap
+    // whose taps fall back to greedy; rare, and stock tokenize() does the same.
     const units = [0]
     for (const ch of sentence) units.push(units[units.length - 1] + ch.length)
     for (const node of path) {

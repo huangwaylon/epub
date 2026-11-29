@@ -572,6 +572,27 @@ describe('rangeForSpan', () => {
     expect(recordedEnd).toEqual({ n: node, o: 3 }) // last.offset + 1 (index 2 + 1)
   })
 
+  it('a span ending on a high surrogate takes its low half (𠮟)', () => {
+    const node = textNode('𠮟る', el('P'), 0)
+    const doc = makeDoc([node], () => null)
+    const pos: CharPosition[] = [0, 1, 2].map((offset) => ({ node: node as any, offset }))
+    let end: number | undefined
+    const realCreate = doc.createRange
+    doc.createRange = () => {
+      const r = realCreate()
+      const orig = r.setEnd
+      r.setEnd = (n: any, o: number) => {
+        end = o
+        orig(n, o)
+      }
+      return r
+    }
+    rangeForSpan(doc, pos, 0, 1)
+    expect(end).toBe(2)
+    rangeForSpan(doc, pos, 2, 3)
+    expect(end).toBe(3)
+  })
+
   it('returns null for an empty span (start >= end)', () => {
     const { doc, positions: pos } = positions()
     expect(rangeForSpan(doc, pos, 2, 2)).toBeNull()

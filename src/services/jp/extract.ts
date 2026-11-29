@@ -341,7 +341,8 @@ export function rangeForSpan(doc: Document, positions: CharPosition[], start: nu
   try {
     const range = doc.createRange()
     range.setStart(first.node, first.offset)
-    range.setEnd(last.node, last.offset + 1)
+    // A span ending on a high surrogate (the card anchors on the tapped 𠮟) takes its pair.
+    range.setEnd(last.node, last.offset + (isHigh(last.node.data.charCodeAt(last.offset)) ? 2 : 1))
     return range
   } catch {
     return null
