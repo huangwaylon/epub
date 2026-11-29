@@ -193,7 +193,8 @@ and some entry must `canStretch`:
   Never a bare masu stem (し|た → する; not 閉じる for と|じん).
 - **Surface** words must be spelled as in the text: into kanji/katakana always (半|世紀); into
   kana if common, on a kanji spelling not usually kana (眉をひそめる; not 彼の), or a kana
-  functional word that is not a bare `exp` (よう|な; not その|こと).
+  functional word that is not a bare `exp` (よう|な; not その|こと), or a usually-kana `exp`
+  ending in a verb, as its conjugations do (ため|に|なる → ためになる).
 - **Kana spellings** of kanji words: an all-hiragana span may reach a priority-tagged reading of a
   non-`exp` entry when the tapped token has no grammatical entry and the last covered token isn't
   in `PARTICLE` (particles, copula and auxiliary forms): きょう|だい → 兄弟, まっ|くら → 真っ暗,

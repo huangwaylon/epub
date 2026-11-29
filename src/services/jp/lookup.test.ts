@@ -1023,6 +1023,8 @@ describe('golden — real tokenization and dictionary data', () => {
 
   it('respectful お〜になる only after お/ご (ためになった is ためになる, not 溜める)', async () => {
     expect((await look('勉強がためになった', 3)).heads[0]).toBe('ためになる')
+    const plain = await look('勉強がためになる', 3) // the dictionary form too, not ために
+    expect([plain.span, plain.heads[0]]).toEqual(['ためになる', 'ためになる'])
     expect((await look('はめになった', 0)).heads[0]).toBe('羽目になる')
     const yasumi = await look('休みになった', 0)
     expect(yasumi.entries.some((e) => e.headword === '休む' && e.reasons?.includes('respectful'))).toBe(false)

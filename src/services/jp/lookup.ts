@@ -484,7 +484,13 @@ function canStretch(
     )
   if (!asWritten) return kanaSpelling && tagged && !hasPos(senses, ['exp'])
   if (!kanaExtension || common) return true
-  return kanjiHit ? !kanaWord : isFunctional(senses) && !senses.every((s) => s.pos.every((p: string) => p === 'exp'))
+  if (kanjiHit) return !kanaWord
+  // A kana functional word (not a bare expression), or a set phrase usually in kana ending in a
+  // verb (ため|に|なる → ためになる, as its conjugations do).
+  return (
+    (isFunctional(senses) && !senses.every((s) => s.pos.every((p: string) => p === 'exp'))) ||
+    (kanaWord && hasPos(senses, ['exp']) && senses.some((s) => s.pos?.some((p: string) => /^v/.test(p))))
+  )
 }
 
 /** A particle after the token completing a set greeting (今日|は, 今晩|は): the noun and
