@@ -37,13 +37,14 @@ area you're changing. This is the procedure.
   `isPrimary` guards, `shouldIgnoreUp`'s inside-the-selection rule and swipe-on-move
   (doc §7). Keep the one `onTap` pipeline: open overlay → dismiss; glyph → define (even in
   the edge band); `highlightAt` → that highlight's card; blank band → toggle chrome; else hide
-  chrome (doc §8). No foliate `show-annotation` listener.
+  chrome (a mouse margin click with the bars hidden turns) (doc §8). No foliate `show-annotation` listener.
 - **Tap geometry** (`extractTextAt`/`resolveGlyph`) belongs to the tsuzuri-japanese skill;
   don't trust caret offsets and never `range.toString()` a word (ruby splices in).
 - **Highlights**: every create/remove goes through `addHighlight` / `removeHighlight` in
   `Reader.svelte` (paint first, record deduped on CFI, persisted in the background).
   Seed with `setHighlights` **before** `open()`; sections draw on `create-overlay`,
-  chunked and nearest-first (doc §9). Colour is `HIGHLIGHT_HEX` only.
+  chunked and nearest-first (doc §9). Colour is `HIGHLIGHT_HEX` only; a lookup is the
+  neutral `tsz-lookup` tint (`markLookup`), never yellow.
 - **Layout** comes from settings and `screenMin` (`layoutFor`), never the viewport; write
   only changed attributes, `max-inline-size` last (doc §5a). A writing-mode change rebuilds
   the controller (`Reader.svelte`'s effect).

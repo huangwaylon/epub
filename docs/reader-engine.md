@@ -38,8 +38,8 @@ copy is vendored. Treat it as third-party: app behaviour belongs in `ReaderContr
 | 4 | `paginator.js` `View#render`, `Paginator#render`, resize | Bail while the iframe has no `documentElement`/`body` (a resize mid-swap threw `createTreeWalker(null)`). |
 | 5 | `epubcfi.js` `fromRange` / `toRange` | Default filter rejects `.tsuzuri-en`, so CFIs equal the untranslated book's; boundaries inside English move out of it (`.tsuzuri-ja` books stay unfiltered). Tested in `translation.test.ts`. |
 | 6 | `paginator.js` | Lifecycle: `#destroyed` flag first in `destroy()`, observers disconnected, late `fonts.ready` / observer / load callbacks bail, the overlayer is disposed. A site needing (4) and (6) has one guard tagged `(4)(6)`. |
-| 7 | `paginator.js` `setImageSize` | Image pages fill the inset layout box (no double margin). |
-| 8 | `paginator.js` container query | Narrow windows get one column; vertical text never stacks a spread. |
+| 7 | `paginator.js` `setImageSize` | Horizontal image `max-height` is the inset layout height (no second margin subtraction). |
+| 8 | `paginator.js` container query | Portrait or under 820 px wide gets one column; vertical text never stacks two tiers. |
 | 9 | `view.js` relocate | `fraction` is the page **start** (progress, shelf ring). |
 | 10 | `overlayer.js` `redraw` | Chunked, 24 per task (a sync redraw of ~1,000 highlights blocked a turn); elements may be null mid-sweep. |
 | 11 | `overlayer.js` | Highlights draw from text-node rects only, skipping `.tsuzuri-en` (no box over English, no margin slabs); `hitTest` uses the same rects. |
@@ -91,6 +91,7 @@ nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`
 | `goLeft()` / `goRight()` / `goForward()` / `goBackward()` | `onTurn`, then `PageTurner.turn` (§6); forward/backward map reading order onto left/right. |
 | `goTo(target)` / `goToFraction(f)` | Latest target wins (a pending turn is dropped); not animated. |
 | `highlightAt(doc, x, y)` | The saved highlight under an iframe-local point (`overlayer.hitTest`) → `{cfi, range}` or `null`. |
+| `markLookup(doc, range \| null)` | The looked-up word's tint: CSS Custom Highlight `tsz-lookup` in the iframe's realm (per document; no-op where unsupported). |
 | `englishFor(node)` | The unit's English for the card, only while show-all is off. |
 | `cfiForSelection(doc, range)` | `normalizeTextRange` → `clampOutOfEnglish` → `getCFI`; `null` if unknown or empty. |
 | `currentSnippet()` | The page's opening text (bookmark label). |
@@ -101,7 +102,7 @@ nothing renders until `open()`. Public: `view`, `lastCFI`, `bookDir`, `vertical`
 `onSelectionCleared`, `onKey`, `onEnglish`, `onLink`, `onExternalLink`, `dismissOverlay` (true
 if an overlay was open: the wheel stroke only dismisses). `TapInfo = {doc | null, ix, iy, px,
 py, pointerType}`: iframe-local coords for the caret APIs, top-window coords for the card and
-band; `doc` is `null` for a margin tap.
+band; `doc` is `null` for a margin tap. A tap on `a[href]` isn't reported (foliate's link).
 
 **`open()`:** `view.open` → `#expectVertical()`, `#setBookDir()` (a forced writing mode
 decides it, else the spine; mirrored to `book.dir`, which foliate's `goLeft`/`goRight` read),
@@ -126,8 +127,9 @@ read (palette, fonts, `data-theme`; tokens in [ui-and-design.md](ui-and-design.m
   manipulation` (also on `.reader`). iOS ignores `user-scalable`, and both our detector and
   foliate bail while `visualViewport.scale > 1.01`, so a stray double-tap zoom kills every tap
   and swipe. Pinch-zoom stays.
-- `rt` unselectable; `::selection` uses `--accent-soft`. `setStyles` swaps the `<style>` text,
-  so it reflows in place.
+- `rt` unselectable; `::selection` uses `--accent-soft`; `::highlight(tsz-lookup)` is a neutral
+  `--ink` 22% wash (never yellow, so a lookup never reads as saved); `::highlight(tz-unit)` a 14%
+  accent wash (§4a). `setStyles` swaps the `<style>` text, so it reflows in place.
 - `.tsuzuri-en` is `display: none` unless `showEnglish`. Shown, it is a block set apart by
   face (`--font-latin-serif`, or `--font-ui` for ゴシック), 0.85em, `--ink` mixed 70% with
   `--paper` and logical margins. No border: `border-inline-start` draws a stray dash atop
@@ -157,8 +159,8 @@ Bundled books carry English after each unit ([translation.md](translation.md)).
 - **Highlights across units** draw only text-node rects outside `.tsuzuri-en` (patch 11), and
   `hitTest` uses the same rects, so a tap on English is blank.
 - **The card's unit mark:** while the Translation is open the unit's Japanese gets the CSS
-  Custom Highlight `tz-unit`, drawn as a 14% accent wash
-  (a highlight underline doesn't paint in Chromium's vertical multi-column content).
+  Custom Highlight `tz-unit` (a wash: a highlight underline doesn't paint in Chromium's
+  vertical multi-column content).
 
 ---
 
@@ -209,8 +211,8 @@ book's CSS and our `!important` override still win). Only that marker counts: gu
   events in WebKit) inside a **closed** shadow root; the console's sandbox-escape warning is
   expected. The only handle to a content document is the `load` event's `doc` (DEV:
   `window.__tsuzuri`, [development.md](development.md)).
-- An orientation container query collapses the spread in portrait for horizontal text and
-  inverts it for `.vertical` (`--_max-height = --_max-inline-size × spread`).
+- The container query (`orientation: portrait` or `max-width: 819px`, patch 8) drops
+  horizontal text to one column; `.vertical` pins `--_max-column-count-spread: 1` (one tier).
 
 ---
 
@@ -221,7 +223,7 @@ foliate's `animated` turn slides vertically for 縦書き, so `animated` stays o
 `<foliate-view>` (`TURN_SHIFT_PX` 28, `TURN_MS` 180; reduced motion: a short fade); the next
 turn cancels it, so nothing awaits the animation and no inline transform remains. While a turn
 runs, a request becomes the **one pending turn** (latest wins). At the first/last page: an end
-bounce (`BOUNCE_MS` 260). A jump foliate dropped (no relocate) isn't animated.
+bounce (`BOUNCE_MS` 260). A turn foliate dropped (no relocate) isn't animated.
 
 ---
 
@@ -277,8 +279,8 @@ hides the bars.
 
 **Keys** (`onKey`, window + forwarded from content documents). With a card open: Esc closes;
 `t` toggles its Translation; `e` closes it and toggles show-all (both handled before the
-focus-in-card early return); Tab, bare modifiers and Cmd/Ctrl-C pass through; Cmd/Ctrl-Z undoes
-first; any other key only dismisses. Otherwise ←/→ turn that way, ↑/↓/PgUp/PgDn/Space turn in
+focus-in-card early return); Tab moves focus into the card; keys inside it scroll it; modifier
+chords (Cmd/Ctrl-C) and bare modifiers pass; Cmd/Ctrl-Z undoes; any other key only dismisses. Otherwise ←/→ turn that way, ↑/↓/PgUp/PgDn/Space turn in
 reading order (a held key that dismissed doesn't repeat-turn), `e` toggles show-all, Esc
 toggles the bars, Tab shows them. Ignored with a modifier, while a sheet is open, in a field.
 
@@ -287,7 +289,8 @@ toggles the bars, Tab shows them. Ignored with a modifier, while a sheet is open
 nothing while `!dict.ready` (`needsDownload`; an `$effect` re-runs it once ready) →
 `lookupOutcome(text, offset, ruby)`; a stale key is dropped. On a hit, `#markMatch`
 (synchronous): `rangeForSpan` → CFI → re-anchor to the word (`wordAnchor`: its box in the
-tapped column) → auto-save (§9). Translation: collapsed unless the previous card left the same
+tapped column) → the lookup tint (an effect calling `markLookup`; skipped over a saved word,
+where it reads olive on yellow) → auto-save (§9). Translation: collapsed unless the previous card left the same
 unit open (a `WeakRef`) or there is no dictionary; `placed(room)` collapses it when the side
 room is under 220 px; `toggleTranslation`. `record` follows the store; `justSaved` makes
 removing this card's own save silent.
@@ -297,7 +300,7 @@ removing this card's own save silent.
 Progress, highlights and bookmarks all anchor by CFI (stable across reflow). Render state is
 `HighlightPainter`'s `Set<cfi>` + a lazy `resolveCFI` index cache. Records are the
 `annotations` store's `items`, an immutable `$state.raw` array replaced on every change, with
-`byId` / `highlightsByCFI` maps rebuilt alongside.
+`byId` / `highlightsByCFI` / `wordsByHeadword` maps rebuilt alongside.
 
 **One create/remove pair** in `Reader.svelte`: `addHighlight(cfi, text, headword?)` paints
 (unless already highlighted), then `addHighlightRecord` (deduped on CFI, in memory now,
@@ -308,7 +311,8 @@ unpaints. Every user removal goes through `onRemoveAnnotation`: removed now, one
 **Word records** (a highlight with `headword`): `#markMatch` saves the match when
 **Highlight looked-up words** is on, unless it is in a heading/TOC/link, inside a saved record
 (`savedRecord`), or `autoSaveable` rejects it ([japanese.md §8a](japanese.md)). The card's
-strip offers **Save word** / **Saved · Remove** / **Remove highlight**. Spelled from
+strip offers **Save word** / **Saved · Remove** (**Saved elsewhere · Remove** when the
+headword's record is at another spot) / **Remove highlight**. Spelled from
 `positions`, never `range.toString()`.
 
 **Drawing.** `setHighlights` is called before `open()`, so the opening section draws its own
@@ -323,13 +327,12 @@ redraw is chunked too (patch 10). A generation counter abandons an older sweep.
 ## 10. Selection
 
 A 250 ms-debounced `selectionchange` per content document reports a non-empty `Range` as
-`onSelection({doc, range, text, rect})`, else `onSelectionCleared`. `SelectionToolbar` offers
-**Highlight** (`cfiForSelection` → `addHighlight`; hidden for an English-only selection,
-`canHighlight`) and **Copy**; it sits beside a 縦書き selection and below on touch. `selectionText` serializes
-the same way whatever the selection touches: furigana and English (shown or hidden) dropped,
-a line break at each `<br>` and block boundary, ASCII whitespace collapsed (and dropped
-between CJK characters, so a hard-wrapped source line adds no space). A selection wholly inside English copies it and hides
-Highlight.
+`onSelection({doc, range, text, rect})`, else `onSelectionCleared`. `SelectionToolbar`
+(`placeNearWord`, gap 12; below the selection on touch, beside it in 縦書き) offers
+**Highlight** (`cfiForSelection` → `addHighlight`; hidden when `selectionIsEnglish`) and
+**Copy**. `selectionText` drops furigana and English (shown or hidden), breaks lines at each
+`<br>` and block boundary, and collapses ASCII whitespace (dropped between CJK characters, so a
+hard-wrapped source line adds no space). A selection wholly inside English copies that English.
 
 ---
 
@@ -361,10 +364,11 @@ progress per relocate (a debounced write is lost to a reload).
 `toggleBookmark` removes every bookmark on the page (undoable), else saves one labelled with
 `currentSnippet()`. The ribbon sits on the fore-edge corner (`controller.bookDir`).
 
-**Card placement** (`DictionaryPopup`, `placeNearWord`): horizontal text below the word; 縦書き
-beside the column (left over the upcoming columns, then right, then capped above/below). The
-side sticks while the card grows, its height capped to that side's room, so it never covers the
-word; phone-portrait 縦書き sits 16 px from the word.
+**Card placement** (`DictionaryPopup`, `placeNearWord` / `roomNearWord`, gap 16, margin 12):
+horizontal text below the word, else above; 縦書き beside the column (right, the text already
+read, then left; neither fits, e.g. phone portrait: above/below). The side locks with the first
+result (a side with under 140 px of room gives way) and the height is capped (floored) to that
+side's room, so a growing card scrolls inside and never covers the word or jumps.
 
 Lookup worker: [japanese.md](japanese.md) §6. Sheet bodies load on first open (Reload on chunk
 failure). Destroy: `controller.destroy()`, `disposeLookup()`, `clearAnnotations()`. `.reader`
