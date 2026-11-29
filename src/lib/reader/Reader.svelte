@@ -184,7 +184,7 @@
     if (!controller || !cfi) return
     const here = annotations.bookmarks.filter((a) => cfiWithinPage(a.cfi, cfi))
     if (here.length) return here.forEach(onRemoveAnnotation)
-    const text = `${Math.round(fraction * 100)}%${sectionLabel ? ' · ' + sectionLabel : ''}`
+    const text = controller.currentSnippet() || `${Math.round(fraction * 100)}%`
     saveAnnotation({ id: newId(), bookId, kind: 'bookmark', cfi, text, sectionLabel, createdAt: Date.now() }).catch((err) =>
       console.warn('Could not save bookmark', err),
     )
