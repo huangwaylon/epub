@@ -16,7 +16,8 @@ import {
 } from './translation'
 
 // xmldom supplies the tree (childNodes, siblings, attributes) and xmldom has no Range, so
-// it is faked; `selection end on a boundary` uses jsdom's own parser and Range.
+// it is faked; `selection end on a boundary` uses jsdom's own parser and Range. jsdom
+// already defines NodeFilter, so the `??=` below is only a fallback for a non-DOM env.
 beforeAll(() => {
   ;(globalThis as any).NodeFilter ??= { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 }
 })
