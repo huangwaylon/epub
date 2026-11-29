@@ -58,7 +58,7 @@ near-black: white on its accent is 2.7:1), `--control-track`, `--control-active`
 | Material | Recipe | Used by |
 | --- | --- | --- |
 | **Glass** (`.glass`) | `--glass-bg` + `backdrop-filter: var(--glass-filter)` + `--glass-shadow` | The reader's two chrome bars **only** |
-| **Opaque paper** | `--paper-raised` + `--glass-edge` hairline + `--shadow-2` or `--shadow-3` | Everything carrying text: card, selection toolbar, toast, sheets, Display popover, scrubber bubble, shelf `EN` badge |
+| **Opaque paper** | `--paper-raised` + a shadow: `--glass-edge` hairline + `--shadow-2` (toolbar, toast, scrubber bubble) or `--shadow-3` (card); sheets and the Display popover `--shadow-3` alone; the shelf `EN` badge the hairline alone | Everything carrying text |
 
 Text over a blurred page is hard to read, and `backdrop-filter` re-samples every frame, so
 nothing glass may be on screen during a page slide (the bars hide on every turn). The shelf's
@@ -208,8 +208,9 @@ change both together.
   `--paper` also means `PAPER` in `scripts/gen-icons.mjs` and regenerating the splash images.
 - **Setting:** [development.md §6](development.md).
 
-Gotchas: anything centred with `left: 50%` that also has a `fly`/`sheetMotion` transition
-centres with `translate`, not `transform` (the transition owns it); overriding `--glass-mix`
+Gotchas: a transition that sets `transform` (`fly`, `sheetMotion`) overwrites a centring
+`transform`: centre with `translate` (phone-landscape sheet), `margin-inline: auto` (toast),
+or repeat the centring in the transition (the wide sheet's `sheetMotion`); overriding `--glass-mix`
 in a component doesn't change `--glass-bg` (resolved on `:root`); revoke every
 `URL.createObjectURL`; `.sheet` and `.toast` carry `will-change: transform` so WebKit doesn't
 repaint their shadow blur each frame. Unverified on iOS: see
