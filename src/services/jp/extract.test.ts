@@ -433,6 +433,57 @@ describe('extractTextAt', () => {
     expect(res!.tapOffset).toBe(1)
   })
 
+  it('keeps the number before a counter (half-width digits sent full-width, 1:1)', () => {
+    const p = el('P')
+    const a = textNode('は12月に', p, 0)
+    const doc = makeDoc([a], () => ({ node: a, offset: 3 }))
+    const res = extractTextAt(doc, ...center(a, 3))! // tap 月
+    expect(res.text).toBe('は１２月に')
+    expect(res.tapOffset).toBe(3)
+    expect(res.positions.map((c) => c.node.data.charAt(c.offset)).join('')).toBe('は12月に')
+    // A digit joins a run but is never itself a tap target.
+    expect(extractTextAt(makeDoc([a], () => ({ node: a, offset: 1 })), ...center(a, 1))).toBeNull()
+    const b = textNode('３人', p, 0)
+    expect(extractTextAt(makeDoc([b], () => ({ node: b, offset: 1 })), ...center(b, 1))!.text).toBe('３人')
+  })
+
+  it('joins a tate-chu-yoko number span to its counter', () => {
+    const p = el('P')
+    const tcy = el('SPAN', p)
+    const a = textNode('25', tcy, 0)
+    const b = textNode('歳だ', p, 32)
+    const doc = makeDoc([a, b], () => ({ node: b, offset: 0 }))
+    const res = extractTextAt(doc, ...center(b, 0))!
+    expect(res.text).toBe('２５歳だ')
+    expect(res.tapOffset).toBe(2)
+  })
+
+  it('treats an astral kanji (𠮟) as one word glyph', () => {
+    const p = el('P')
+    const a = textNode('𠮟られた', p, 0) // 𠮟 is two UTF-16 units (offsets 0–1)
+    const tap = (offset: number, at: [number, number]) =>
+      extractTextAt(makeDoc([a], () => ({ node: a, offset })), ...at)
+    // On 𠮟 itself, also when the caret boundary snapped past it (offset 2).
+    for (const seed of [0, 2]) {
+      const res = tap(seed, center(a, 0))!
+      expect(res.text).toBe('𠮟られた')
+      expect(res.tapOffset).toBe(0)
+    }
+    // ら keeps 𠮟 in the run (not the passive られる on its own).
+    const res = tap(2, center(a, 2))!
+    expect(res.text).toBe('𠮟られた')
+    expect(res.tapOffset).toBe(2)
+    expect(res.positions.map((c) => c.offset)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('never splits an astral pair at the run cap', () => {
+    const p = el('P')
+    const a = textNode('𠮟'.repeat(7) + 'あ', p, 0) // 14 units before あ; MAX_BEFORE is 12
+    const res = extractTextAt(makeDoc([a], () => ({ node: a, offset: 14 })), ...center(a, 14))!
+    expect(res.text).toBe('𠮟'.repeat(6) + 'あ')
+    expect(res.tapOffset).toBe(12)
+  })
+
   it('treats 〇 (ideographic zero) and 〆 as word chars', () => {
     const p = el('P')
     const a = textNode('二〇二四年の〆切', p, 0)

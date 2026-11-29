@@ -49,6 +49,7 @@ const phase = () => mod.phaseOf(mod.getDictStatus())
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
+  fakeDb.ready = Promise.resolve()
   fakeDb.words.state = 'empty'
   fakeDb.words.updateState = { type: 'idle' }
   fakeDb.words.version = null
@@ -168,6 +169,24 @@ describe('status publishing', () => {
     fakeDb.listener!()
     expect(phase()).toBe('ready')
     expect(await isDictReady()).toBe(true)
+  })
+})
+
+describe('an IndexedDB that will not open', () => {
+  it("reports 'unavailable' (not 'checking' forever), and a later successful open recovers", async () => {
+    const { getDb, isDictReady } = await fresh()
+    fakeDb.ready = Promise.reject(new Error('IDB blocked'))
+    fakeDb.ready.catch(() => {})
+    await expect(getDb()).rejects.toThrow('IDB blocked')
+    expect(store.dict).toMatchObject({ state: 'unavailable', error: 'IDB blocked' })
+    expect(phase()).toBe('unavailable')
+    expect(await isDictReady()).toBe(false)
+
+    fakeDb.ready = Promise.resolve()
+    await getDb()
+    expect(store.dict.state).toBe('empty')
+    expect(store.dict.error).toBeUndefined()
+    expect(phase()).toBe('missing')
   })
 })
 

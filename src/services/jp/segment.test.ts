@@ -118,6 +118,28 @@ describe('tokenSpanAt — after the tokenizer is loaded', () => {
     expect(tokenSpanAt('猫が、好き', 4)).toMatchObject({ start: 3, end: 5 })
   })
 
+  it('maps kuromoji code-point starts to UTF-16 offsets past an astral kanji', async () => {
+    // kuromoji counts 𠮟 as one position; it is two UTF-16 units in our text.
+    pathImpl = (sentence) =>
+      sentence === '𠮟られた。'
+        ? [
+            { start_pos: 1, surface_form: '𠮟ら' },
+            { start_pos: 3, surface_form: 'れ' },
+            { start_pos: 4, surface_form: 'た' },
+            { start_pos: 5, surface_form: '。' },
+          ]
+        : pathOf(sentence)
+    const { ensureSegmenter, tokenSpans } = await loadModule()
+    const tok = await ensureSegmenter()
+    expect(tokenSpans(tok, '𠮟られた。彼')).toEqual([
+      { start: 0, end: 3 },
+      { start: 3, end: 4 },
+      { start: 4, end: 5 },
+      { start: 5, end: 6 },
+      { start: 6, end: 7 },
+    ])
+  })
+
   it('returns null when the tap offset is outside every token', async () => {
     pathImpl = () => pathOf('猫', 'が')
     const { ensureSegmenter, tokenSpanAt } = await loadModule()

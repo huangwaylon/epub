@@ -131,15 +131,20 @@ describe('the main-thread result cache', () => {
     expect(FakeWorker.instances.length).toBe(1) // no replacement worker was constructed
   })
 
-  it('caches a definitive "no match" from a ready segmenter', async () => {
+  it('never caches a "no match" (it may be a transient IDB failure in the worker)', async () => {
     const { lookupAt } = await freshClient()
     const p = lookupAt('鬱蒼', 0)
     const w = only()
     w.reply(w.lastId('lookup'), null, true)
     expect(await p).toBeNull()
 
-    expect(await lookupAt('鬱蒼', 0)).toBeNull()
-    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(1)
+    const p2 = lookupAt('鬱蒼', 0)
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
+    w.reply(w.lastId('lookup'), entry('鬱蒼'), true)
+    expect((await p2)!.entries[0].headword).toBe('鬱蒼')
+    // The hit is cached.
+    expect((await lookupAt('鬱蒼', 0))!.entries[0].headword).toBe('鬱蒼')
+    expect(w.posted.filter((m) => m.type === 'lookup').length).toBe(2)
   })
 
   it('does NOT cache a greedy-fallback result, so it is recomputed once kuromoji is up', async () => {

@@ -75,10 +75,13 @@ export async function getDb(): Promise<JpdictIdb> {
       await d.ready
       d.addChangeListener(syncState)
       db = d
+      status.error = undefined // a failed earlier open's; syncState publishes
       syncState()
       return d
     })().catch((err) => {
-      // Memoise success only: a failed open (iOS storage pressure) is retried next call.
+      // Memoise success only: a failed open (iOS storage pressure, Private Browsing) is retried
+      // next call, whose syncState replaces this 'unavailable'.
+      setStatus({ state: 'unavailable', error: err instanceof Error ? err.message : String(err) })
       initPromise = null
       throw err
     })
