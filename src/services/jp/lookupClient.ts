@@ -123,11 +123,16 @@ export function disposeLookup(): void {
   dropWorker()
 }
 
+/** Half-width digits as full-width — JMdict writes １２月, normal-jp leaves 12月 alone. 1:1, so
+ *  offsets into `text` are unchanged. */
+const toWideDigits = (text: string): string => text.replace(/[0-9]/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0))
+
 const UNAVAILABLE: LookupOutcome = { kind: 'unavailable' }
 const toOutcome = (result: LookupResult | null): LookupOutcome => (result ? { kind: 'hit', result } : { kind: 'miss' })
 
 /** The word covering `text[tapOffset]` (`ruby`: the furigana in `text`). Never throws. */
 export async function lookupOutcome(text: string, tapOffset: number, ruby: RubySpan[] = []): Promise<LookupOutcome> {
+  text = toWideDigits(text) // every lookup (tap or saved highlight) passes here
   const key = `${tapOffset} ${text} ${ruby.length ? JSON.stringify(ruby) : ''}`
   const cached = cacheGet(key)
   if (cached) return toOutcome(cached)

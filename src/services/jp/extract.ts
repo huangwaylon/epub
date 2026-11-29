@@ -326,12 +326,9 @@ export function extractTextAt(doc: Document, x: number, y: number): Extracted | 
 
   const positions = beforeCells.concat(afterCells)
   if (!positions.length) return null
-  // Half-width digits as full-width (1:1, so `positions` stays aligned): JMdict writes １２月.
-  const text = positions.map((c) => toWide(c.node.data.charAt(c.offset))).join('')
+  const text = positions.map((c) => c.node.data.charAt(c.offset)).join('')
   return { text, tapOffset: beforeCells.length, positions }
 }
-
-const toWide = (ch: string): string => (ch >= '0' && ch <= '9' ? String.fromCharCode(ch.charCodeAt(0) + 0xfee0) : ch)
 
 /** A Range over `text[start, end)` from `positions`, or `null` if empty / out of range. */
 export function rangeForSpan(doc: Document, positions: CharPosition[], start: number, end: number): Range | null {

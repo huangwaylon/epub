@@ -433,12 +433,12 @@ describe('extractTextAt', () => {
     expect(res!.tapOffset).toBe(1)
   })
 
-  it('keeps the number before a counter (half-width digits sent full-width, 1:1)', () => {
+  it('keeps the number before a counter (DOM characters; lookupOutcome widens digits)', () => {
     const p = el('P')
     const a = textNode('は12月に', p, 0)
     const doc = makeDoc([a], () => ({ node: a, offset: 3 }))
     const res = extractTextAt(doc, ...center(a, 3))! // tap 月
-    expect(res.text).toBe('は１２月に')
+    expect(res.text).toBe('は12月に')
     expect(res.tapOffset).toBe(3)
     expect(res.positions.map((c) => c.node.data.charAt(c.offset)).join('')).toBe('は12月に')
     // A digit joins a run but is never itself a tap target.
@@ -454,7 +454,7 @@ describe('extractTextAt', () => {
     const b = textNode('歳だ', p, 32)
     const doc = makeDoc([a, b], () => ({ node: b, offset: 0 }))
     const res = extractTextAt(doc, ...center(b, 0))!
-    expect(res.text).toBe('２５歳だ')
+    expect(res.text).toBe('25歳だ')
     expect(res.tapOffset).toBe(2)
   })
 

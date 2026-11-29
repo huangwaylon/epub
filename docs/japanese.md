@@ -93,8 +93,9 @@ handling depends on some taps missing every glyph.
   for the tap test and rects, but both UTF-16 units go into `text`/`positions` (1:1), and
   `segment.ts` maps kuromoji's code-point `start_pos` to UTF-16 offsets.
 - The run itself matches `RUN_CHAR` = `WORD_CHAR` + digits (0-9, ０-９), so a counter keeps its
-  number (１２月, a `tcy` 25歳); a tap on a digit still returns `null`. Half-width digits are
-  sent full-width (1:1) to match JMdict's ３日/１２月. `resolveLookup` never starts a probe
+  number (１２月, a `tcy` 25歳); a tap on a digit still returns `null`. `lookupOutcome`
+  widens half-width digits (1:1) to match JMdict's ３日/１２月 — at the lookup boundary, so a
+  saved highlight's DOM-text `12月` reopens too. `resolveLookup` never starts a probe
   mid-number (IPADIC splits ２|３|日, and ３日 would answer a tap in 23日).
 - A tap on an opening bracket (`OPENING`: 「『（〈《【〔“) followed by a word char resolves to
   the word it opens, also when that word starts the next text node with no line break
