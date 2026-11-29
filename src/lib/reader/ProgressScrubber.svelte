@@ -6,6 +6,7 @@
     sectionLabel = '',
     labelAt,
     onseek,
+    onstep,
     rtl = false,
   }: {
     fraction?: number
@@ -15,6 +16,8 @@
     /** Chapter title at a book fraction, shown in the drag bubble. */
     labelAt?: (frac: number) => string
     onseek?: (frac: number) => void
+    /** One page forward (1) or back (-1): Up/Right raise the value (ARIA), whatever the book's direction. */
+    onstep?: (dir: 1 | -1, e: KeyboardEvent) => void
   } = $props()
 
   let track = $state<HTMLDivElement>()
@@ -91,9 +94,15 @@
     if (flashTimer) clearTimeout(flashTimer)
   })
 
-  // Arrows bubble to the reader (one page per press); Home/End jump.
+  // Arrows step one page; Home/End jump. PageUp/PageDown bubble to the reader.
+  const STEP: Record<string, 1 | -1> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Home' || e.key === 'End') onseek?.(e.key === 'Home' ? 0 : 1)
+    const dir = STEP[e.key]
+    if (!dir || !onstep || e.metaKey || e.ctrlKey || e.altKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    onstep(dir, e)
   }
 </script>
 

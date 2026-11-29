@@ -84,14 +84,19 @@ and toolbar are siblings of it so they stay usable.
 
 - `box-sizing: border-box`, no tap highlight. `html, body, #app` use
   `height: var(--doc-height, 100dvh)`; fixed full-screen surfaces (`.reader`,
-  `LoadingScreen`) and sheet max-heights use `var(--app-height, 100dvh)`. `html, body` are
+  `LoadingScreen`) and sheet max-heights use `var(--app-height, 100dvh)`; bottom-anchored fixed
+  surfaces (`Sheet` + scrim, `Toast`) add `var(--fixed-bottom)` to their `bottom`
+  ([storage-pwa-ios.md §6](storage-pwa-ios.md)). `html, body` are
   `overflow: hidden`, `overscroll-behavior: none`.
 - Buttons: reset, non-selectable, no iOS long-press callout, `touch-action: manipulation`.
-  `:focus-visible` draws a 2px accent outline.
+  The reader `.bar`s and `Sheet` headers are non-selectable too (a long-press on a title must
+  not start a selection). `:focus-visible` draws a 2px accent outline. `.sr-only` hides text
+  visually but keeps it for assistive tech.
 - **Hover** only inside `@media (hover: hover) and (pointer: fine)` (a `:hover` sticks after
   an iOS tap): `app.css`, `ProgressScrubber`, `Shelf`.
 - Reduced motion: `--press-scale` 1, every CSS animation/transition collapses; spinner,
-  indeterminate bar and skeleton become static.
+  indeterminate bar and skeleton become static (`.spinner.delayed` still appears only after
+  0.4s, without the fade).
 
 | Class | What |
 | --- | --- |
@@ -119,7 +124,7 @@ Keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (toolbar
 | `components/Toast` / `ToastHost` | `message`, `actionLabel?`, `onaction?`, `ondismiss?` | Opaque pill, `role="status"`, wraps to two lines; only its buttons take input; Cmd/Ctrl+Z takes a live Undo. `ToastHost` (in `App`) shows one at a time: app toasts first, then the PWA update / offline-ready prompts. |
 | `components/StateMessage` | `icon`, `title`, `body`, `primary?`, `secondary?` | Error/empty state, `role="alert"`. |
 | `components/LoadingScreen` | `title?`, `onback?` | Serif title over an indeterminate bar, fading in after 0.25s; optional Library button. |
-| `components/DictProgress` | `compact?`, `ondownload?` | Every dictionary phase (`dictPhase()`): Download / Try again / Retry now, `.meter`, error line. A settings row, or stacked (`compact`) in the card. |
+| `components/DictProgress` | `compact?` | Every dictionary phase (`dictPhase()`): Download / Try again / Retry now, `.meter`, error line. Only the phase is `aria-live`; the percent is a `role="progressbar"`. A settings row, or stacked (`compact`) in the card. |
 | `library/Shelf` | — | 蔵書 header (Settings `.raised`, Import `.btn-primary`), cover grid with progress `.meter` and `NN%` / New / Finished, import skeletons. '…' (always on touch; hover/focus on fine pointers) or right-click → book sheet (Read / Remove, undoable). **Included books**: catalog entries not in the library, each one button with cover, `EN` / `EN NN%` badge and a pill (size, Update, `NN%`, or Retry + message); **Download all · size**. Empty shelf → intro card. |
 | `library/BookCover` | `book`, `src?` | Cover blob via object URL (revoked on cleanup), `src` as-is (catalog thumbnail), or a hue-from-id placeholder; 2:3. |
 | `library/ShelfSettings` | — | Japanese dictionary (`DictProgress`), Appearance (`THEME_OPTIONS`), About. |
@@ -127,8 +132,8 @@ Keyframes: `t-spin`, `t-fade-in`, `t-indeterminate`, `t-pulse`, `t-pop` (toolbar
 | `reader/TocSheet` | `toc`, `currentId?`, `currentLabel?`, `onnavigate(href)` | Flattened TOC; current chapter in accent (`aria-current="location"`), scrolled into view. |
 | `reader/AnnotationsPanel` | `onnavigate(cfi)`, `onremove(a)` | Highlights / Bookmarks tabs with counts (opens on Bookmarks when there are no highlights); `highlightGroups()` by chapter, 120 rows at a time (more on scroll); word records show the serif headword. |
 | `reader/SelectionToolbar` | `open`, `rect`, `vertical`, `canHighlight`, `onHighlight?`, `onCopy?` | Highlight · Copy capsule (`role="toolbar"`), placed by `placeNearWord`; below the selection first on coarse pointers (iOS's edit menu sits above). |
-| `reader/ProgressScrubber` | `fraction`, `sectionLabel`, `labelAt?(frac)`, `onseek?(frac)`, `rtl` | `role="slider"`. Drag arms past 8px touch / 4px mouse and seeks on release; a tap only flashes the thumb. Bubble, caption and `aria-valuetext` share one source. Home/End jump; arrows bubble to the reader. |
-| `reader/DictionaryPopup` | `session`, `onsave`, `onremove`, `ondownload?` | Floating card over a `DefineSession`, one action strip (Translation · Save/Remove). Content: [japanese.md §8](japanese.md); placement: [reader-engine.md §11](reader-engine.md). |
+| `reader/ProgressScrubber` | `fraction`, `sectionLabel`, `labelAt?(frac)`, `onseek?(frac)`, `onstep?(dir, e)`, `rtl` | `role="slider"`. Drag arms past 8px touch / 4px mouse and seeks on release; a tap only flashes the thumb. Bubble, caption and `aria-valuetext` share one source. Home/End jump; Up/Right step a page forward, Down/Left back (`onstep` → the reader's key turn), so the value follows the key in any direction. |
+| `reader/DictionaryPopup` | `session`, `onsave`, `onremove` | Floating card over a `DefineSession`, one action strip (Translation · Save/Remove). Content: [japanese.md §8](japanese.md); placement: [reader-engine.md §11](reader-engine.md). |
 
 Utilities (`src/lib/util/`): `placeNearWord` / `roomNearWord` / `placeAnchored` / `wordAnchor`
 (`anchoredPosition.ts`, §9); `inChromeToggleBand` / `isGhostClick` (`chromeBand.ts`; band =

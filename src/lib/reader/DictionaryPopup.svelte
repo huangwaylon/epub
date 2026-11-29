@@ -7,8 +7,8 @@
   import Icon from '../components/Icon.svelte'
   import DictProgress from '../components/DictProgress.svelte'
 
-  type Props = { session: DefineSession; onsave: () => void; onremove: () => void; ondownload?: () => void }
-  let { session, onsave, onremove, ondownload }: Props = $props()
+  type Props = { session: DefineSession; onsave: () => void; onremove: () => void }
+  let { session, onsave, onremove }: Props = $props()
 
   let card = $state<HTMLDivElement>()
   let body = $state<HTMLDivElement>()
@@ -78,19 +78,20 @@
     const v = session.vertical
     const fresh = placedKey !== session.key
     if (fresh) side = undefined
+    const w = card.offsetWidth // this card's, not the previous card's `size`
     const opts = { gap: 16, margin: 12, prefer: side ?? (v ? undefined : ('after' as const)) }
-    let room = roomNearWord(a, size.w, v, opts)
+    let room = roomNearWord(a, w, v, opts)
     // A side with too little room left (a short card opened in a narrow gap) gives way.
     if (room < 140 && opts.prefer) {
       side = opts.prefer = undefined
-      room = roomNearWord(a, size.w, v, opts)
+      room = roomNearWord(a, w, v, opts)
     }
     const cap = Math.max(0.46 * viewportSize().h, Math.min(320, viewportSize().h - 24))
     card.style.maxHeight = `${Math.floor(Math.max(120, Math.min(cap, room)))}px`
-    const p = placeNearWord(a, card.offsetWidth, card.offsetHeight, v, opts)
+    const p = placeNearWord(a, w, card.offsetHeight, v, opts)
     // The side locks with the first result: a small loading card fits in a narrow gap the
     // result would then be squeezed into.
-    if (!loading) side ??= v && p.left >= a.right ? 'after' : v && p.left + size.w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
+    if (!loading) side ??= v && p.left >= a.right ? 'after' : v && p.left + w <= a.left ? 'before' : p.top >= a.bottom ? 'after' : 'before'
     pos = p
     placedKey = session.key
     if (fresh) session.placed(room)
@@ -105,12 +106,12 @@
     role="region"
     aria-label={first?.headword ?? 'Dictionary'}
   >
-    <p class="vh" aria-live="polite">
+    <p class="sr-only" aria-live="polite">
       {first ? [first.headword, first.kanaOnly ? '' : first.reading, first.senses[0]?.glosses.join('; ')].filter(Boolean).join(', ') : ''}
     </p>
     <div bind:this={body} class="body" aria-busy={loading} tabindex="-1">
       {#if session.needsDownload}
-        <div class="download"><DictProgress compact {ondownload} /></div>
+        <div class="download"><DictProgress compact /></div>
       {:else if loading}
         <div class="skel" role="status" aria-label="Looking up" class:show={slow}>
           <div class="skeleton sk-head"></div>
@@ -133,7 +134,7 @@
             <h3 class="word" id="dict-head-0" lang="ja">{first.headword}</h3>
             {#if !first.kanaOnly && first.reading}<span class="reading" lang="ja">{first.reading}</span>{/if}
             {#if first.pitch !== undefined}
-              <span class="chip pitch" lang="ja" aria-label={pitchLabel(first.pitch)}>{pitchKind(first.reading, first.pitch)} {first.pitch}</span>
+              <span class="chip pitch"><span lang="ja" aria-hidden="true">{pitchKind(first.reading, first.pitch)} {first.pitch}</span><span class="sr-only">{pitchLabel(first.pitch)}</span></span>
             {/if}
           </div>
           <ol class="senses">
@@ -236,15 +237,6 @@
   .body,
   .tr-text {
     mask-image: linear-gradient(#000 calc(100% - var(--sp-3)), transparent);
-  }
-  .vh {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
   /* 44pt × in the corner; the first line of every state leaves room for it, so a long
      headword never runs underneath. */

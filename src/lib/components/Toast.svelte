@@ -39,7 +39,7 @@
     inset-inline: 0;
     margin-inline: auto; /* centred: `left: 50%` would cap the fit-content width at 50vw */
     width: fit-content;
-    bottom: calc(var(--safe-bottom) + var(--toast-lift, var(--sp-5)));
+    bottom: calc(var(--safe-bottom) + var(--toast-lift, var(--sp-5)) + var(--fixed-bottom));
     z-index: var(--z-toast);
     display: flex;
     align-items: center;

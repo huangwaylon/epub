@@ -73,6 +73,25 @@ describe('appearanceCSS', () => {
     expect(c.indexOf('html[data-tsz-imageonly] :is(img, svg) { display: block; margin: auto !important; }')).toBeGreaterThan(reset)
   })
 
+  it('dims every image in dark, but inverts black gaiji glyphs', () => {
+    const dark = css({}, { theme: 'dark' })
+    expect(dark).toContain('img, svg image { filter: brightness(.7); }')
+    expect(dark).toContain('img[class*="gaiji"] { filter: invert(.88); }')
+    expect(css({}, { theme: 'sepia' })).not.toContain('gaiji')
+  })
+
+  it('keeps sepia English at ≥4.5:1 on paper (AA)', () => {
+    const [ink, paper] = ['#4a3a29', '#f4ecd8'] // app.css sepia --ink / --paper
+    const pct = Number(/color: color-mix\(in srgb, \S+ (\d+)%/.exec(css({ showEnglish: true }, { theme: 'sepia', ink, paper }))![1])
+    const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+    const mixed = rgb(ink).map((v, i) => (v * pct + rgb(paper)[i] * (100 - pct)) / 100)
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    expect((lum(rgb(paper)) + 0.05) / (lum(mixed) + 0.05)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('marks the translated unit with a background wash (text-decoration fails in vertical columns)', () => {
     expect(css()).toMatch(/::highlight\(tz-unit\) \{ background-color: color-mix\(in srgb, #c33 14%/)
   })

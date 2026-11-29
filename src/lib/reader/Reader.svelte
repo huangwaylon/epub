@@ -18,7 +18,7 @@
   import { selectionIsEnglish } from '../../services/translation'
   import { extractTextAt } from '../../services/jp/extract'
   import { lookupOutcome, warmupLookup, disposeLookup, pingLookup } from '../../services/jp/lookupClient'
-  import { getDb, downloadAndCacheDictionary } from '../../services/jp/dictdb'
+  import { getDb } from '../../services/jp/dictdb'
   import { annotations, loadAnnotations, clearAnnotations, saveAnnotation, removeAnnotation } from '../../stores/annotations.svelte'
   import { restoreAnnotations, setHighlightPainter, highlightAt, newId } from '../../stores/annotations.svelte'
   import { addHighlightRecord, removeHighlightRecord } from '../../stores/annotations.svelte'
@@ -174,12 +174,6 @@
     session.justSaved = false
   }
 
-  // A card opened before the download has no entries: look again once it is in (the
-  // `dict.ready` effect warms the worker; the lookup waits for its build).
-  function downloadDict() {
-    downloadAndCacheDictionary().then(() => void (!destroyed && session.open && !session.result?.entries.length && session.runLookup()), () => {})
-  }
-
   function toggleBookmark() {
     const cfi = currentCFI || controller?.lastCFI
     if (!controller || !cfi) return
@@ -244,10 +238,11 @@
   }
 
   /** Keys, also forwarded from content documents. With a card open: Esc closes, `t` its
-   *  Translation, `e` show-all; Tab, modifiers, Cmd/Ctrl-C pass; Cmd-Z undoes; any other key
-   *  only dismisses. */
+   *  Translation, `e` show-all; Tab, a lone Shift/CapsLock, Cmd/Ctrl/Alt chords (Cmd-C) pass;
+   *  Cmd-Z undoes; any other key only dismisses. */
   let heldDismiss = false
-  const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab'])
+  // Control/Alt/Meta never get past `!plain`; Tab has its own case.
+  const MODIFIERS = new Set(['Shift', 'CapsLock'])
   function onKey(e: KeyboardEvent) {
     const t = e.target as Element | null
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey
@@ -261,13 +256,7 @@
     if (status !== 'ready' || !controller || e.defaultPrevented) return
     if (!plain || anySheetOpen) return // a sheet owns the keyboard
     if (t?.closest?.('input, textarea, select, [contenteditable]')) return
-    const turn = (go: () => Promise<void>) => {
-      e.preventDefault()
-      // A held key that dismissed an overlay doesn't then turn on its repeats.
-      if (!e.repeat) heldDismiss = dismissOverlay()
-      if (!heldDismiss && !(e.repeat && controller!.turning)) void go()
-      if (t?.closest?.('.bar')) chromeVisible = true // keyboard focus stays on the scrubber
-    }
+    const turn = (go: () => Promise<void>) => turnByKey(e, go)
     switch (e.key) {
       case 'ArrowLeft':
         return turn(() => controller!.goLeft())
@@ -292,8 +281,21 @@
         else return
         return e.preventDefault()
     }
-    if (dismissOverlay() || MODIFIERS.has(e.key)) return
+    if (MODIFIERS.has(e.key) || dismissOverlay()) return
     if (k === 'e' && hasEnglish) toggleEnglish()
+  }
+
+  function turnByKey(e: KeyboardEvent, go: () => Promise<void>) {
+    e.preventDefault()
+    // A held key that dismissed an overlay doesn't then turn on its repeats.
+    if (!e.repeat) heldDismiss = dismissOverlay()
+    if (!heldDismiss && !(e.repeat && controller!.turning)) void go()
+    if ((e.target as Element | null)?.closest?.('.bar')) chromeVisible = true // keyboard focus stays on the scrubber
+  }
+  /** The focused slider's arrows: forward/back in reading order, so the value moves with the key. */
+  function step(dir: 1 | -1, e: KeyboardEvent) {
+    if (status !== 'ready' || !controller) return
+    turnByKey(e, () => (dir > 0 ? controller!.goForward() : controller!.goBackward()))
   }
 
   /** A tap on a bar's empty area hides the bars; a clicked button gives up focus (Space turns). */
@@ -348,8 +350,9 @@
     const gen = ++openGen
     opening = true
     dismissOverlay()
+    // hasEnglish is kept: a rebuild re-opens the same book (first mount starts false), and
+    // resetting it would remount the Display popover's Translation section and the top bar.
     controller?.destroy()
-    hasEnglish = false
     const c = (controller = new ReaderController(host, settings, {
       onRelocate, onTap, onTurn, onSelection, onKey, onExternalLink, dismissOverlay,
       onSelectionCleared: () => (sel = null),
@@ -361,6 +364,7 @@
     await c.open(file, cfi)
     if (gen !== openGen || destroyed) return
     opening = false
+    c.applyAppearance(settings) // a Show English toggle during open was skipped (idempotent)
     toc = c.view.book?.toc ?? []
     rtlBook = c.bookDir === 'rtl'
     vertical = c.vertical
@@ -495,8 +499,7 @@
       <div class="title" lang="ja">{meta?.title ?? ''}</div>
       <div class="group end">
         {#if hasEnglish}
-          {@const label = settings.showEnglish ? 'Hide English' : 'Show English'}
-          <button class="icon-btn" class:on={settings.showEnglish} onclick={toggleEnglish} aria-label={label} title="{label} (E)" aria-pressed={settings.showEnglish}>
+          <button class="icon-btn" class:on={settings.showEnglish} onclick={toggleEnglish} aria-label="Show English" title="Show English (E)" aria-pressed={settings.showEnglish}>
             <Icon name="languages" />
           </button>
         {/if}
@@ -518,7 +521,7 @@
     >
       <button class="icon-btn" onclick={() => (tocOpen = true)} aria-label="Contents"><Icon name="list" /></button>
       <div class="progress">
-        <ProgressScrubber {fraction} {sectionLabel} labelAt={(f) => chapterAt(chapters, f)} onseek={seek} rtl={rtlBook} />
+        <ProgressScrubber {fraction} {sectionLabel} labelAt={(f) => chapterAt(chapters, f)} onseek={seek} onstep={step} rtl={rtlBook} />
       </div>
       <button class="icon-btn" class:on={isBookmarked} onclick={toggleBookmark} aria-label={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}>
         <Icon name="bookmark" fill={isBookmarked} />
@@ -551,7 +554,7 @@
   {#await import('./AnnotationsPanel.svelte') then m}<m.default onnavigate={jumpTo} onremove={onRemoveAnnotation} />{:catch}{@render loadFailed()}{/await}
 </Sheet>
 
-<DictionaryPopup {session} onsave={saveWord} onremove={unsaveWord} ondownload={downloadDict} />
+<DictionaryPopup {session} onsave={saveWord} onremove={unsaveWord} />
 
 <SelectionToolbar open={!!sel} rect={sel?.rect} {vertical} canHighlight={!!sel && !selectionIsEnglish(sel.range)} onHighlight={createHighlight} onCopy={copySelection} />
 
@@ -594,6 +597,10 @@
     min-height: 48px;
     padding: 2px var(--sp-1);
     border-radius: var(--r-full);
+    /* An iOS long-press on the title or caption must not start a native selection. */
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
   .bar.top {
     top: calc(var(--safe-top) + var(--sp-1));

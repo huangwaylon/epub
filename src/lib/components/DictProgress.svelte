@@ -3,8 +3,8 @@
   import { downloadAndCacheDictionary } from '../../services/jp/dictdb'
 
   // Every dictionary download phase. compact: stacked, for the dictionary card; otherwise a
-  // settings row. ondownload replaces the default download-and-cache.
-  let { compact = false, ondownload }: { compact?: boolean; ondownload?: () => void } = $props()
+  // settings row. A card opened before the download re-looks up via DefineSession's dict.ready effect.
+  let { compact = false }: { compact?: boolean } = $props()
 
   const COPY = {
     checking: 'Checking…', missing: 'Dictionary not installed', downloading: 'Downloading…',
@@ -14,13 +14,15 @@
   const phase = $derived(dictPhase())
   const pct = $derived(Math.round(dict.progress * 100))
   // Failures show via dict.error.
-  const download = () => (ondownload ? ondownload() : void downloadAndCacheDictionary('en').catch(() => {}))
+  const download = () => void downloadAndCacheDictionary('en').catch(() => {})
 </script>
 
 <div class={compact ? 'stack' : 'settings-row'}>
-  <span class="status" aria-live="polite">
+  <span class="status">
     {#if phase === 'preparing'}<span class="spinner" style="--spinner-size:14px"></span>{/if}
-    {COPY[phase]}{phase === 'downloading' ? ` ${pct}%` : ''}
+    <!-- Only the phase is announced; the percent is a progressbar, not a live tick. -->
+    <span aria-live="polite">{COPY[phase]}</span>
+    {#if phase === 'downloading'}<span role="progressbar" aria-label="Dictionary download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>{pct}%</span>{/if}
   </span>
   {#if phase === 'missing'}
     <button class="btn btn-primary dl-btn" onclick={download}>{compact ? 'Download dictionary' : 'Download'}</button>
