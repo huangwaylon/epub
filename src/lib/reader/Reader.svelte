@@ -358,7 +358,7 @@
     }))
     // Before open: each section then draws its own highlights as it loads.
     c.setHighlights(annotations.items.filter((a) => a.kind === 'highlight').map((a) => a.cfi))
-    await c.open(file, cfi)
+    await c.open(file, cfi, fraction)
     if (gen !== openGen || destroyed) return
     opening = false
     toc = c.view.book?.toc ?? []

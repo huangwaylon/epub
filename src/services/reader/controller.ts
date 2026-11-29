@@ -90,7 +90,8 @@ export class ReaderController {
   /** The English the card shows for `node`'s unit (`null` while show-all is on). */
   englishFor = (node: Node | null | undefined) => this.#english.englishFor(node)
 
-  async open(file: File, lastCFI?: string): Promise<void> {
+  /** `fraction` (saved progress) is the fallback when `lastCFI` no longer resolves. */
+  async open(file: File, lastCFI?: string, fraction?: number): Promise<void> {
     if (lastCFI) this.lastCFI = lastCFI // nearest-first hint for the first highlight sweep
     await this.view.open(file)
     if (this.#destroyed) return this.#closeBook()
@@ -102,6 +103,13 @@ export class ReaderController {
     this.#attachHostGestures()
     try {
       await this.view.init({ lastLocation: lastCFI || undefined, showTextStart: true })
+      // A stale CFI (an edited book) resolves to `{index: -1}`, which foliate takes as found
+      // and renders nothing.
+      if (!this.#destroyed && !this.view.renderer.getContents().length) {
+        console.warn('Saved position not found; falling back', lastCFI)
+        await (fraction !== undefined && fraction > 0 && fraction <= 1 ? this.view.goToFraction(fraction) : this.view.goToTextStart())
+        if (!this.#destroyed && !this.view.renderer.getContents().length) throw new Error('No section could be displayed.')
+      }
     } catch (err) {
       if (!this.#destroyed) throw err
     }
